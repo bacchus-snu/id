@@ -3,6 +3,7 @@ import pg from 'pg';
 import type Config from '../config.js';
 import Announcements from './announcements.js';
 import EmailAddresses from './email_addresses.js';
+import EmailAttachRequests from './email_attach_requests.js';
 import { ControllableError } from './errors.js';
 import Groups from './groups.js';
 import Hosts from './hosts.js';
@@ -20,6 +21,7 @@ export default class Model {
 
   public readonly users: Users;
   public readonly emailAddresses: EmailAddresses;
+  public readonly emailAttachRequests: EmailAttachRequests;
   public readonly groups: Groups;
   public readonly permissions: Permissions;
   public readonly shells: Shells;
@@ -36,12 +38,17 @@ export default class Model {
 
     this.users = new Users(this);
     this.emailAddresses = new EmailAddresses();
+    this.emailAttachRequests = new EmailAttachRequests(this.emailAddresses);
     this.groups = new Groups();
     this.permissions = new Permissions(this);
     this.shells = new Shells();
     this.hosts = new Hosts(this);
     this.oauth = new OAuth();
     this.announcements = new Announcements();
+  }
+
+  public async close(): Promise<void> {
+    await this.pgPool.end();
   }
 
   /**

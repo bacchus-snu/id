@@ -70,3 +70,9 @@ export class EmailInUseError extends ControllableError {
     super('Email is already in use');
   }
 }
+
+export class InvalidAttachRequestError extends ControllableError {
+  constructor() {
+    super('Invalid attach request');
+  }
+}

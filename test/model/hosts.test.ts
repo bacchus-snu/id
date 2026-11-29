@@ -15,6 +15,7 @@ const log = bunyan.createLogger({
 });
 
 const model = new Model(config, log);
+test.after.always(() => model.close());
 
 test('add host and host group', async t => {
   const name = uuid();

@@ -4,10 +4,14 @@ import type Config from '../../config.js';
 import type { EmailAddress } from '../../model/email_addresses.js';
 import { EmailInUseError, InvalidEmailError, ResendLimitExeededError } from '../../model/errors.js';
 import type Model from '../../model/model.js';
-import { sendEmail } from '../email.js';
+import { type Mailer, sendEmail } from '../email.js';
 import emailVerificationTemplate from '../templates/verification_email_template.js';
 
-export function sendVerificationEmail(model: Model, config: Config): RouterMiddleware {
+export function sendVerificationEmail(
+  model: Model,
+  config: Config,
+  mailer: Mailer,
+): RouterMiddleware {
   const bodySchema = z.object({
     emailLocal: z.string().trim().nonempty(),
     emailDomain: z.string().trim().nonempty(),
@@ -60,7 +64,7 @@ export function sendVerificationEmail(model: Model, config: Config): RouterMiddl
         template: emailVerificationTemplate,
         resendCount,
       };
-      await sendEmail(option, model.log, config);
+      await sendEmail(option, mailer, config);
     } catch (e) {
       if (e instanceof ResendLimitExeededError) {
         ctx.status = 429;

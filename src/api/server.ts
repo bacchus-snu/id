@@ -7,16 +7,18 @@ import OIDCProvider from 'oidc-provider';
 import type Config from '../config.js';
 import Model from '../model/model.js';
 import createOIDCConfig from '../oidc/configuration.js';
+import { createSmtpMailer, type Mailer } from './email.js';
 import { createRouter } from './router.js';
 
-const createServer = (config: Config, log: Bunyan, inputModel?: Model) => {
+const createServer = (config: Config, log: Bunyan, inputModel?: Model, inputMailer?: Mailer) => {
   const model = inputModel ?? new Model(config, log);
+  const mailer = inputMailer ?? createSmtpMailer(config, log);
   const oidcConfig = createOIDCConfig(model, config.oidc);
   const oidcProvider = new OIDCProvider(config.oidc.issuer, oidcConfig);
 
   const app = new Koa();
   app.proxy = config.api.proxy;
-  const router = createRouter(model, oidcProvider, oidcConfig, config);
+  const router = createRouter(model, oidcProvider, oidcConfig, config, mailer);
 
   // Since oidc-provider 9 the Provider is itself a Koa app, and koa-mount runs
   // its middleware on this app's context, so the provider signs its cookies

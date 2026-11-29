@@ -1,16 +1,13 @@
-import { strict as assert } from 'node:assert';
-
 import Router from '@koa/router';
+import type { RouterContext } from '@koa/router';
 import type OIDCProvider from 'oidc-provider';
 import { errors as oidcErrors } from 'oidc-provider';
 import * as z from 'zod';
 
+import { confirmAttachCode } from '../api/handlers/email_attach.js';
+import { checkPasswordLogin } from '../api/handlers/login.js';
 import Model from '../model/model.js';
 
-const loginSchema = z.object({
-  username: z.string().nonempty(),
-  password: z.string().nonempty(),
-});
 const paramsSchema = z.object({
   client_id: z.string(),
 });
@@ -22,6 +19,29 @@ const detailsSchema = z.object({
 
 export default (model: Model, provider: OIDCProvider) => {
   const router = new Router();
+
+  // An action answers 400 unless its interaction waits for the prompt the action resolves.
+  async function interactionAt(ctx: RouterContext, prompt: string) {
+    const interaction = await provider.interactionDetails(ctx.req, ctx.res);
+    if (interaction.prompt.name !== prompt) {
+      ctx.status = 400;
+      return undefined;
+    }
+    return interaction;
+  }
+
+  async function finishLogin(ctx: RouterContext, userIdx: number) {
+    const result = {
+      login: { accountId: String(userIdx) },
+    };
+
+    const redirectTo = await provider.interactionResult(ctx.req, ctx.res, result, {
+      mergeWithLastSubmission: false,
+    });
+
+    ctx.status = 200;
+    ctx.body = { redirectTo };
+  }
 
   router.use(async (ctx, next) => {
     ctx.set('cache-control', 'no-store');
@@ -61,31 +81,45 @@ export default (model: Model, provider: OIDCProvider) => {
   });
 
   router.post('/oauth/:uid/action/login', async ctx => {
-    const { prompt: { name } } = await provider.interactionDetails(ctx.req, ctx.res);
-    assert.equal(name, 'login');
-    const login = loginSchema.parse(ctx.request.body);
+    if (await interactionAt(ctx, 'login') === undefined) {
+      return;
+    }
 
-    const accountId = await model.pgDo(async tr => {
-      return model.users.authenticate(tr, login.username, login.password);
-    });
+    const login = await checkPasswordLogin(model, ctx.request.body);
+    if ('status' in login) {
+      ctx.status = login.status;
+      if (login.body !== undefined) {
+        ctx.body = login.body;
+      }
+      return;
+    }
 
-    const result = {
-      login: { accountId: String(accountId) },
-    };
+    await finishLogin(ctx, login.userIdx);
+  });
 
-    const redirectTo = await provider.interactionResult(ctx.req, ctx.res, result, {
-      mergeWithLastSubmission: false,
-    });
+  // An attach token is issued only after the password check, so a confirmed code completes the
+  // login of the account that passed it.
+  router.post('/oauth/:uid/action/email-confirm', async ctx => {
+    if (await interactionAt(ctx, 'login') === undefined) {
+      return;
+    }
 
-    ctx.status = 200;
-    ctx.body = { redirectTo };
+    const userIdx = await confirmAttachCode(model, ctx.request.body);
+    if (userIdx === null) {
+      ctx.status = 401;
+      return;
+    }
+
+    await finishLogin(ctx, userIdx);
   });
 
   router.post('/oauth/:uid/action/confirm', async ctx => {
-    const interactionDetails = await provider.interactionDetails(ctx.req, ctx.res);
+    const interactionDetails = await interactionAt(ctx, 'consent');
+    if (interactionDetails === undefined) {
+      return;
+    }
     const {
       prompt: {
-        name,
         details: detailsRaw,
       },
       params: paramsRaw,
@@ -95,7 +129,6 @@ export default (model: Model, provider: OIDCProvider) => {
 
     const params = paramsSchema.parse(paramsRaw);
     const details = detailsSchema.parse(detailsRaw);
-    assert.equal(name, 'consent');
 
     let grant: InstanceType<typeof provider.Grant>;
 

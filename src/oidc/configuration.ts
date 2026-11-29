@@ -1,7 +1,9 @@
 import type { Configuration } from 'oidc-provider';
+import { interactionPolicy } from 'oidc-provider';
 import type Config from '../config.js';
+import { NoSuchEntryError } from '../model/errors.js';
 import type Model from '../model/model.js';
-import OIDCAccount from './account.js';
+import OIDCAccount, { type OIDCAccountFields } from './account.js';
 import AdapterFactory from './adapter.js';
 
 const claims = {
@@ -9,6 +11,20 @@ const claims = {
   profile: ['name', 'student_id'],
   email: ['email'],
 };
+
+function createInteractionPolicy() {
+  const policy = interactionPolicy.base();
+  // a session whose account is no longer usable must re-authenticate
+  policy.get('login')!.checks.add(
+    new interactionPolicy.Check(
+      'no_account',
+      'End-User account is no longer usable',
+      'login_required',
+      ctx => Boolean(ctx.oidc.session?.accountId) && ctx.oidc.account === undefined,
+    ),
+  );
+  return policy;
+}
 
 export default function createOIDCConfig(model: Model, oidcConfig: Config['oidc']): Configuration {
   let adapter;
@@ -18,12 +34,24 @@ export default function createOIDCConfig(model: Model, oidcConfig: Config['oidc'
 
   return {
     adapter,
+    // An account that may not sign in is reported as missing, so that a session of it leads to a
+    // fresh login instead of an error.
     findAccount: async (_ctx, id) => {
-      const [username, groups, name, student_id, email] = await model.pgDo(async tr => {
+      const fields = await model.pgDo(async (tr): Promise<OIDCAccountFields | undefined> => {
         // get name and username
-        const userResult = await model.users.getByUserIdx(tr, Number(id));
-        if (!userResult.name || !userResult.username) {
-          throw new Error('name or username empty');
+        let userResult;
+        let activated;
+        try {
+          userResult = await model.users.getByUserIdx(tr, Number(id));
+          activated = await model.users.isActivated(tr, Number(id));
+        } catch (e) {
+          if (e instanceof NoSuchEntryError) {
+            return undefined;
+          }
+          throw e;
+        }
+        if (!activated || !userResult.name || !userResult.username) {
+          return undefined;
         }
         const username = userResult.username;
         const name = userResult.name;
@@ -42,7 +70,7 @@ export default function createOIDCConfig(model: Model, oidcConfig: Config['oidc'
         // get email, hard-coded, 1. snu.ac.kr, 2. last row
         const emailResult = await model.emailAddresses.getEmailsByOwnerIdx(tr, Number(id));
         if (emailResult.length === 0) {
-          throw new Error('no email');
+          return undefined;
         }
         const { local: emailLocal, domain: emailDomain } = emailResult.find(({ domain }) =>
           domain === 'snu.ac.kr'
@@ -60,10 +88,13 @@ export default function createOIDCConfig(model: Model, oidcConfig: Config['oidc'
         );
         const groups = groupResult.rows.map(r => r.identifier);
 
-        return [username, groups, name, student_id, email];
+        return { username, groups, name, student_id, email };
       });
+      if (fields === undefined) {
+        return undefined;
+      }
 
-      return new OIDCAccount(id, username, groups, name, student_id, email);
+      return new OIDCAccount(id, fields);
     },
     async loadExistingGrant(ctx) {
       if (!ctx.oidc.client || !ctx.oidc.session) {
@@ -136,6 +167,7 @@ export default function createOIDCConfig(model: Model, oidcConfig: Config['oidc'
     },
     clients: oidcConfig.clients,
     interactions: {
+      policy: createInteractionPolicy(),
       url: (_ctx, interaction) => {
         return `/oauth/${interaction.uid}`;
       },

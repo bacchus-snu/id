@@ -6,13 +6,14 @@ import type Config from '../../config.js';
 import type { EmailAddress } from '../../model/email_addresses.js';
 import {
   ControllableError,
+  EmailInUseError,
   InvalidEmailError,
   NoSuchEntryError,
   ResendLimitExeededError,
   UserExistsError,
 } from '../../model/errors.js';
 import Model from '../../model/model.js';
-import { sendEmail, sendEmailForUsername } from '../email.js';
+import { type Mailer, sendEmail, sendEmailForUsername } from '../email.js';
 import changePasswordTemplate from '../templates/change_password_email_template.js';
 import findUsernameTemplate from '../templates/find_username_email_template.js';
 
@@ -76,7 +77,7 @@ export function createUser(model: Model, config: Config): RouterMiddleware {
         }
       }, ['users']);
     } catch (e) {
-      if (e instanceof UserExistsError) {
+      if (e instanceof UserExistsError || e instanceof EmailInUseError) {
         ctx.status = 409;
         return;
       }
@@ -88,7 +89,11 @@ export function createUser(model: Model, config: Config): RouterMiddleware {
   };
 }
 
-export function sendUsernameEmail(model: Model, config: Config): RouterMiddleware {
+export function sendUsernameEmail(
+  model: Model,
+  config: Config,
+  mailer: Mailer,
+): RouterMiddleware {
   const bodySchema = z.object({
     emailLocal: z.string().trim().nonempty(),
     emailDomain: z.string().trim().nonempty(),
@@ -123,7 +128,7 @@ export function sendUsernameEmail(model: Model, config: Config): RouterMiddlewar
         template: findUsernameTemplate,
         resendCount: resendCount,
       };
-      await sendEmailForUsername(option, model.log, config);
+      await sendEmailForUsername(option, mailer, config);
     } catch (e) {
       if (e instanceof ResendLimitExeededError) {
         ctx.status = 429;
@@ -140,7 +145,11 @@ export function sendUsernameEmail(model: Model, config: Config): RouterMiddlewar
   };
 }
 
-export function sendChangePasswordEmail(model: Model, config: Config): RouterMiddleware {
+export function sendChangePasswordEmail(
+  model: Model,
+  config: Config,
+  mailer: Mailer,
+): RouterMiddleware {
   const bodySchema = z.object({
     emailLocal: z.string().trim().nonempty(),
     emailDomain: z.string().trim().nonempty(),
@@ -177,7 +186,7 @@ export function sendChangePasswordEmail(model: Model, config: Config): RouterMid
         template: changePasswordTemplate,
         resendCount,
       };
-      await sendEmail(option, model.log, config);
+      await sendEmail(option, mailer, config);
     } catch (e) {
       if (e instanceof ResendLimitExeededError) {
         ctx.status = 429;

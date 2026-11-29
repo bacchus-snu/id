@@ -3,6 +3,7 @@ import test from 'ava';
 import moment from 'moment';
 import { v4 as uuid } from 'uuid';
 
+import { EmailInUseError } from '../../src/model/errors.js';
 import { model } from '../_setup.js';
 import { createEmailAddress, createUser } from '../_test_utils.js';
 
@@ -16,6 +17,28 @@ test('create extra email', async t => {
     const query = 'SELECT owner_idx FROM email_addresses WHERE idx = $1';
     const result = await tr.query<{ owner_idx: number }>(query, [emailAddressIdx]);
     t.is(result.rows[0].owner_idx, userIdx);
+  }, ['users']);
+});
+
+test('validate refuses an address that already has an owner', async t => {
+  await model.pgDo(async tr => {
+    const ownerIdx = await createUser(tr, model);
+    const otherIdx = await createUser(tr, model);
+    const emailAddressIdx = await createEmailAddress(tr, model);
+    await model.emailAddresses.validate(tr, ownerIdx, emailAddressIdx);
+
+    await t.throwsAsync(model.emailAddresses.validate(tr, otherIdx, emailAddressIdx), {
+      instanceOf: EmailInUseError,
+    });
+    await t.throwsAsync(model.emailAddresses.validate(tr, ownerIdx, emailAddressIdx), {
+      instanceOf: EmailInUseError,
+    });
+
+    const result = await tr.query<{ owner_idx: number }>(
+      'SELECT owner_idx FROM email_addresses WHERE idx = $1',
+      [emailAddressIdx],
+    );
+    t.is(result.rows[0].owner_idx, ownerIdx);
   }, ['users']);
 });
 
