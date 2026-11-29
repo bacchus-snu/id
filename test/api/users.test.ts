@@ -172,6 +172,46 @@ test('get user email addresses', async t => {
   });
 });
 
+test('get user info', async t => {
+  const username = uuid();
+  const password = uuid();
+  const name = uuid();
+  const studentNumber = uuid();
+  const emailLocal = uuid();
+  const emailDomain = uuid();
+
+  await model.pgDo(async tr => {
+    const userIdx = await model.users.create(tr, username, password, name, '/bin/bash', 'en');
+    const emailIdx = await model.emailAddresses.create(tr, emailLocal, emailDomain);
+    await model.emailAddresses.validate(tr, userIdx, emailIdx);
+    await model.users.addStudentNumber(tr, userIdx, studentNumber);
+  }, ['users']);
+
+  const agent = request.agent(app);
+
+  let response = await agent.get('/api/user/info');
+  t.is(response.status, 401);
+
+  response = await agent.post('/api/login').send({
+    username,
+    password,
+  });
+  t.is(response.status, 200);
+
+  response = await agent.get('/api/user/info');
+  t.is(response.status, 200);
+  t.deepEqual(response.body, {
+    username,
+    name,
+    studentNumbers: [studentNumber],
+    emailAddresses: [`${emailLocal}@${emailDomain}`],
+  });
+
+  await model.pgDo(async tr => {
+    await tr.query('DELETE FROM users WHERE username = $1', [username]);
+  });
+});
+
 test('change password', async t => {
   const username = uuid();
   const password = uuid();

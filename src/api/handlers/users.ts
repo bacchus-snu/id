@@ -425,13 +425,12 @@ export function getUserInfo(model: Model, config: Config): RouterMiddleware {
     }
 
     try {
-      const [user, studentNumbers, emails] = await model.pgDo(async tr => {
-        return Promise.all([
-          model.users.getByUserIdx(tr, userIdx),
-          model.users.getStudentNumbersByUserIdx(tr, userIdx),
-          model.emailAddresses.getEmailsByOwnerIdx(tr, userIdx),
-        ]);
-      });
+      // a transaction's client runs one query at a time, so each query waits for the previous one
+      const { user, studentNumbers, emails } = await model.pgDo(async tr => ({
+        user: await model.users.getByUserIdx(tr, userIdx),
+        studentNumbers: await model.users.getStudentNumbersByUserIdx(tr, userIdx),
+        emails: await model.emailAddresses.getEmailsByOwnerIdx(tr, userIdx),
+      }));
 
       ctx.status = 200;
       ctx.body = {
