@@ -16,6 +16,14 @@ const detailsSchema = z.object({
   missingOIDCClaims: z.optional(z.array(z.string())),
   missingResourceScopes: z.optional(z.record(z.string(), z.array(z.string()))),
 });
+// the provider's record, on the session, of an end-session request awaiting confirmation
+const endSessionStateSchema = z.object({
+  secret: z.string(),
+  clientId: z.optional(z.string()),
+});
+const endSessionSuccessParamsSchema = z.object({
+  client_id: z.optional(z.string()),
+});
 
 export default (model: Model, provider: OIDCProvider) => {
   const router = new Router();
@@ -77,6 +85,31 @@ export default (model: Model, provider: OIDCProvider) => {
         logoUri: client.logoUri,
         contacts: client.contacts,
       },
+    };
+  });
+
+  router.get('/oauth/end-session', async ctx => {
+    const session = await provider.Session.get(provider.createContext(ctx.req, ctx.res));
+    const state = endSessionStateSchema.safeParse(session.state);
+    if (!state.success) {
+      ctx.status = 404;
+      return;
+    }
+    const { secret, clientId } = state.data;
+    const client = clientId === undefined ? undefined : await provider.Client.find(clientId);
+    ctx.status = 200;
+    ctx.body = {
+      xsrf: secret,
+      client: client && { name: client.clientName },
+    };
+  });
+
+  router.get('/oauth/end-session/success', async ctx => {
+    const { client_id: clientId } = endSessionSuccessParamsSchema.parse(ctx.query);
+    const client = clientId === undefined ? undefined : await provider.Client.find(clientId);
+    ctx.status = 200;
+    ctx.body = {
+      client: client && { name: client.clientName },
     };
   });
 

@@ -183,6 +183,21 @@ export default function createOIDCConfig(model: Model, oidcConfig: Config['oidc'
       revocation: {
         enabled: oidcConfig.revocation,
       },
+      rpInitiatedLogout: {
+        logoutSource: ctx => {
+          ctx.status = 303;
+          ctx.redirect('/oauth/signout');
+        },
+        postLogoutSuccessSource: ctx => {
+          const clientId = ctx.oidc.client?.clientId;
+          ctx.status = 303;
+          ctx.redirect(
+            clientId === undefined
+              ? '/oauth/signout/success'
+              : `/oauth/signout/success?${new URLSearchParams({ client_id: clientId })}`,
+          );
+        },
+      },
     },
   };
 }
