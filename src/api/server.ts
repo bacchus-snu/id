@@ -7,6 +7,7 @@ import OIDCProvider from 'oidc-provider';
 import type Config from '../config.js';
 import Model from '../model/model.js';
 import createOIDCConfig from '../oidc/configuration.js';
+import oidcContentSecurityPolicy from '../oidc/content_security_policy.js';
 import { createSmtpMailer, type Mailer } from './email.js';
 import { createRouter } from './router.js';
 
@@ -15,6 +16,7 @@ const createServer = (config: Config, log: Bunyan, inputModel?: Model, inputMail
   const mailer = inputMailer ?? createSmtpMailer(config, log);
   const oidcConfig = createOIDCConfig(model, config.oidc);
   const oidcProvider = new OIDCProvider(config.oidc.issuer, oidcConfig);
+  oidcProvider.use(oidcContentSecurityPolicy);
 
   const app = new Koa();
   app.proxy = config.api.proxy;
