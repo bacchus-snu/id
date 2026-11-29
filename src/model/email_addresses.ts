@@ -37,6 +37,22 @@ export default class EmailAddresses {
     return idx;
   }
 
+  /**
+   * Index of an address record, created if missing. Unlike create, takes no lock on an existing
+   * record.
+   */
+  public async findOrCreate(tr: Transaction, local: string, domain: string): Promise<number> {
+    const inserted = await tr.query<{ idx: number }>(
+      'INSERT INTO email_addresses(address_local, address_domain) VALUES ($1, $2)'
+        + ' ON CONFLICT DO NOTHING RETURNING idx',
+      [local, domain],
+    );
+    if (inserted.rows.length > 0) {
+      return inserted.rows[0].idx;
+    }
+    return this.getIdxByAddress(tr, local, domain);
+  }
+
   public async getIdxByAddress(tr: Transaction, local: string, domain: string): Promise<number> {
     const query = 'SELECT idx FROM email_addresses WHERE LOWER(address_local) = LOWER($1)'
       + ' AND LOWER(address_domain) = LOWER($2)';

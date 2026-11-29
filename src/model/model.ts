@@ -47,6 +47,10 @@ export default class Model {
     this.announcements = new Announcements();
   }
 
+  public async close(): Promise<void> {
+    await this.pgPool.end();
+  }
+
   /**
    * Execute queires in a new transaction.
    * @param query lambda that executes queries

@@ -2,7 +2,13 @@ import type { RouterMiddleware } from '@koa/router';
 
 import z from 'zod';
 import type Config from '../../config.js';
-import { AuthorizationError, ControllableError, NoSuchEntryError } from '../../model/errors.js';
+import {
+  AuthenticationError,
+  AuthorizationError,
+  ControllableError,
+  NoSuchEntryError,
+  NotActivatedError,
+} from '../../model/errors.js';
 import Model from '../../model/model.js';
 import { SignatureError, verifyPubkeyReq } from '../pubkey.js';
 
@@ -16,30 +22,59 @@ const legacyLoginBodySchema = z.object({
   member_password: z.string(),
 });
 
+export type PasswordLoginResult =
+  | { userIdx: number }
+  | { status: number; body?: Record<string, string> };
+
+/**
+ * Check a username and password login, without signing anyone in. A login that may not finish
+ * yields the response to answer instead: an unknown user or a wrong password, a deactivated
+ * account, or an account without email, which gets an attach token for the email step.
+ */
+export async function checkPasswordLogin(
+  model: Model,
+  body: unknown,
+): Promise<PasswordLoginResult> {
+  const bodyResult = loginBodySchema.safeParse(body);
+  if (!bodyResult.success) {
+    return { status: 400 };
+  }
+
+  const { username, password } = bodyResult.data;
+  try {
+    return await model.pgDo(async (tr): Promise<PasswordLoginResult> => {
+      const userIdx = await model.users.authenticate(tr, username, password);
+      const emails = await model.emailAddresses.getEmailsByOwnerIdx(tr, userIdx);
+      if (emails.length > 0) {
+        return { userIdx };
+      }
+      const attachToken = await model.emailAttachRequests.create(tr, userIdx);
+      return { status: 403, body: { error: 'email_required', attachToken } };
+    });
+  } catch (e) {
+    if (e instanceof NotActivatedError) {
+      return { status: 403, body: { error: 'account_deactivated' } };
+    }
+    if (e instanceof NoSuchEntryError || e instanceof AuthenticationError) {
+      return { status: 401, body: { error: 'invalid_credentials' } };
+    }
+    throw e;
+  }
+}
+
 export function login(model: Model): RouterMiddleware {
   return async ctx => {
-    const bodyResult = loginBodySchema.safeParse(ctx.request.body);
-    if (!bodyResult.success) {
-      ctx.status = 400;
-      return;
-    }
-
-    const { username, password } = bodyResult.data;
-    try {
-      const userIdx = await model.pgDo(tr => model.users.authenticate(tr, username, password));
-      await ctx.state.setSession(userIdx);
-    } catch (e) {
-      console.error(e);
-      if (e instanceof ControllableError) {
-        ctx.status = 401;
-      } else {
-        ctx.status = 500;
+    const result = await checkPasswordLogin(model, ctx.request.body);
+    if ('status' in result) {
+      ctx.status = result.status;
+      if (result.body !== undefined) {
+        ctx.body = result.body;
       }
       return;
     }
 
+    await ctx.state.setSession(result.userIdx);
     ctx.status = 200;
-    return;
   };
 }
 

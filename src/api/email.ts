@@ -3,6 +3,44 @@ import * as nodemailer from 'nodemailer';
 import type Config from '../config.js';
 import { InvalidEmailError, ResendLimitExeededError } from '../model/errors.js';
 
+export interface MailMessage {
+  to: string;
+  subject: string;
+  html: string;
+}
+
+/**
+ * Hands a message to the mail server; rejects if the server did not accept it.
+ */
+export type Mailer = (message: MailMessage) => Promise<void>;
+
+export function createSmtpMailer(config: Config, logger: Bunyan): Mailer {
+  const transporter = nodemailer.createTransport({
+    host: config.email.host,
+    port: 465,
+    secure: true,
+    auth: {
+      user: config.email.username,
+      pass: config.email.password,
+    },
+    logger: logger ? logger : false,
+    // bounded, since a caller may hold a transaction open while it waits
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 30_000,
+  });
+
+  return async message => {
+    await transporter.sendMail({ from: config.email.username, ...message });
+  };
+}
+
+export class MailDeliveryError extends Error {
+  constructor(cause: unknown) {
+    super(`Mail delivery failed: ${String(cause)}`);
+  }
+}
+
 export interface EmailOption {
   address: string;
   token: string;
@@ -12,12 +50,7 @@ export interface EmailOption {
   resendCount: number;
 }
 
-export async function sendEmail(opt: EmailOption, logger: Bunyan, config: Config) {
-  if (config === null) {
-    logger.warn('No config, so the verification email will not be sent.');
-    return;
-  }
-
+export async function sendEmail(opt: EmailOption, mailer: Mailer, config: Config) {
   const { address, token, subject, url, template, resendCount } = opt;
 
   if (!/^[a-zA-Z0-9-_.]+@[a-zA-Z0-9-.]+$/.test(address)) {
@@ -27,29 +60,13 @@ export async function sendEmail(opt: EmailOption, logger: Bunyan, config: Config
     throw new ResendLimitExeededError();
   }
 
-  const transporterOption = {
-    host: config.email.host,
-    port: 465,
-    secure: true,
-    auth: {
-      user: config.email.username,
-      pass: config.email.password,
-    },
-    logger: logger ? logger : false,
-  };
-
-  const transporter = nodemailer.createTransport(transporterOption);
   const tokenAddress = `${url}?token=${token}`;
 
-  const messageOption = {
-    from: config.email.username,
+  await mailer({
     to: address,
     subject,
     html: template.replace('VERIFICATION_LINK', tokenAddress),
-  };
-
-  // should we have to await this promise?
-  await transporter.sendMail(messageOption);
+  });
 }
 
 export interface EmailOptionForUsername {
@@ -62,14 +79,9 @@ export interface EmailOptionForUsername {
 
 export async function sendEmailForUsername(
   opt: EmailOptionForUsername,
-  logger: Bunyan,
+  mailer: Mailer,
   config: Config,
 ) {
-  if (config === null) {
-    logger.warn('No config, so the verification email will not be sent.');
-    return;
-  }
-
   const { username, address, subject, template, resendCount } = opt;
 
   if (!/^[a-zA-Z0-9-_.]+@[a-zA-Z0-9-.]+$/.test(address)) {
@@ -79,26 +91,33 @@ export async function sendEmailForUsername(
     throw new ResendLimitExeededError();
   }
 
-  const transporterOption = {
-    host: config.email.host,
-    port: 465,
-    secure: true,
-    auth: {
-      user: config.email.username,
-      pass: config.email.password,
-    },
-    logger: logger ? logger : false,
-  };
-
-  const transporter = nodemailer.createTransport(transporterOption);
-
-  const messageOption = {
-    from: config.email.username,
+  await mailer({
     to: address,
     subject,
     html: template.replace(/USERNAME/g, username),
-  };
+  });
+}
 
-  // should we have to await this promise?
-  await transporter.sendMail(messageOption);
+export interface EmailOptionWithCode {
+  address: string;
+  code: string;
+  subject: string;
+  template: string;
+}
+
+/**
+ * @throws MailDeliveryError if the mail server did not accept the message
+ */
+export async function sendEmailWithCode(opt: EmailOptionWithCode, mailer: Mailer): Promise<void> {
+  const { address, code, subject, template } = opt;
+
+  if (!/^[a-zA-Z0-9-_.]+@[a-zA-Z0-9-.]+$/.test(address)) {
+    throw new InvalidEmailError();
+  }
+
+  try {
+    await mailer({ to: address, subject, html: template.replace(/VERIFICATION_CODE/g, code) });
+  } catch (e) {
+    throw new MailDeliveryError(e);
+  }
 }

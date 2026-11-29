@@ -1,6 +1,12 @@
+import type { ExecutionContext } from 'ava';
+import type Logger from 'bunyan';
+import * as crypto from 'crypto';
 import { Server } from 'node:http';
 import * as request from 'supertest';
 import { v4 as uuid } from 'uuid';
+import type { Mailer, MailMessage } from '../src/api/email.js';
+import createAPIServer from '../src/api/server.js';
+import type Config from '../src/config.js';
 import Model from '../src/model/model.js';
 import Transaction from '../src/model/transaction.js';
 
@@ -11,6 +17,108 @@ export async function createEmailAddress(tr: Transaction, model: Model): Promise
 export async function createUser(tr: Transaction, model: Model): Promise<number> {
   const userIdx = await model.users.create(tr, uuid(), uuid(), uuid(), '/bin/bash', 'en');
   return userIdx;
+}
+
+export async function addVerifiedEmail(
+  tr: Transaction,
+  model: Model,
+  userIdx: number,
+): Promise<void> {
+  await model.emailAddresses.validate(tr, userIdx, await createEmailAddress(tr, model));
+}
+
+export interface LoginUser {
+  userIdx: number;
+  username: string;
+  password: string;
+}
+
+export async function createLoginUser(
+  model: Model,
+  opt: { email: boolean; activated?: boolean },
+): Promise<LoginUser> {
+  const username = uuid();
+  const password = uuid();
+  const userIdx = await model.pgDo(async tr => {
+    const idx = await model.users.create(tr, username, password, uuid(), '/bin/bash', 'en');
+    if (opt.email) {
+      await addVerifiedEmail(tr, model, idx);
+    }
+    if (opt.activated === false) {
+      await model.users.deactivate(tr, idx);
+    }
+    return idx;
+  }, ['users']);
+  return { userIdx, username, password };
+}
+
+export const sentMails: Array<MailMessage> = [];
+
+/**
+ * Keeps every message instead of sending it.
+ */
+export const recordingMailer: Mailer = async message => {
+  sentMails.push(message);
+};
+
+export function lastMailTo(address: string): MailMessage | undefined {
+  return sentMails.filter(({ to }) => to === address).pop();
+}
+
+export const oidcTestClient = {
+  clientId: 'test',
+  redirectUri: 'http://localhost:9999/cb',
+};
+
+/**
+ * An API server whose OIDC provider keeps its state in memory and knows one static client.
+ */
+export function createOIDCTestServer(
+  config: Config,
+  log: Logger,
+  model: Model,
+  mailer: Mailer = recordingMailer,
+): Server {
+  const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const oidc: Config['oidc'] = {
+    ...config.oidc,
+    jwks: {
+      keys: [{ ...privateKey.export({ format: 'jwk' }), kid: 'test', alg: 'ES256', use: 'sig' }],
+    },
+    clients: [{
+      client_id: oidcTestClient.clientId,
+      client_secret: 'secret',
+      redirect_uris: [oidcTestClient.redirectUri],
+      response_types: ['code'],
+      grant_types: ['authorization_code'],
+      id_token_signed_response_alg: 'ES256',
+    }],
+  };
+  return createAPIServer({ ...config, oidc }, log, model, mailer).listen();
+}
+
+/**
+ * Send an authorization request for the test client and return the uid of the interaction it
+ * starts.
+ */
+export async function startAuthorization(
+  t: ExecutionContext,
+  agent: ReturnType<typeof request.agent>,
+): Promise<string> {
+  const response = await agent.get('/o/auth').query({
+    client_id: oidcTestClient.clientId,
+    response_type: 'code',
+    scope: 'openid email',
+    redirect_uri: oidcTestClient.redirectUri,
+    state: 'x',
+  });
+  t.is(response.status, 303);
+  const match = /^\/oauth\/([^/]+)$/.exec(response.headers.location ?? '');
+  if (match === null) {
+    t.fail(`authorization did not start an interaction: ${response.headers.location}`);
+    throw new Error('no interaction');
+  }
+  return match[1];
 }
 
 export async function createGroup(tr: Transaction, model: Model): Promise<number> {

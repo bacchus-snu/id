@@ -72,6 +72,9 @@ export default class EmailAttachRequests {
   /**
    * Issue a confirmation code for an address, replacing any earlier code of the request.
    * Refusals throw before anything is written.
+   *
+   * Locks the request row, then the address row, the order confirm takes them in; the caller must
+   * not already hold a lock on the address row.
    * @return the plaintext code; only its digest is stored
    */
   public async setCode(tr: Transaction, attachToken: string, emailIdx: number): Promise<string> {

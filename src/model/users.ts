@@ -15,6 +15,16 @@ import Transaction from './transaction.js';
 // see language enum in schema.sql
 export type Language = 'ko' | 'en';
 
+// argon2.verify throws for a digest it cannot evaluate (missing or invalid parameters); such a
+// digest matches no password
+async function argon2Matches(digest: string, password: string): Promise<boolean> {
+  try {
+    return await argon2.verify(digest, password);
+  } catch {
+    return false;
+  }
+}
+
 interface UserRow {
   idx: number;
   username: string | null;
@@ -161,7 +171,9 @@ export default class Users {
 
   public async authenticate(tr: Transaction, username: string, password: string): Promise<number> {
     const query = 'SELECT idx, password_digest, activated FROM users WHERE username = $1';
-    const result = await tr.query<{ idx: number; password_digest: string; activated: boolean }>(
+    const result = await tr.query<
+      { idx: number; password_digest: string | null; activated: boolean }
+    >(
       query,
       [username],
     );
@@ -169,15 +181,24 @@ export default class Users {
       throw new NoSuchEntryError();
     }
 
-    if (!result.rows[0].activated) {
-      throw new NotActivatedError();
-    }
-
     const idx: number = result.rows[0].idx;
 
-    const passwordDigest: string = result.rows[0].password_digest;
-    const phcObject = phc.deserialize(passwordDigest);
-    if (['mssql-sha1', 'mssql-sha512'].includes(phcObject.id)) {
+    // an account without a parsable digest of a known scheme has no password that can match
+    const passwordDigest = result.rows[0].password_digest;
+    if (passwordDigest === null) {
+      throw new AuthenticationError();
+    }
+    let phcObject: phc.PHCObject;
+    try {
+      phcObject = phc.deserialize(passwordDigest);
+    } catch {
+      throw new AuthenticationError();
+    }
+    const legacyDigest = ['mssql-sha1', 'mssql-sha512'].includes(phcObject.id);
+    if (legacyDigest) {
+      if (phcObject.salt === undefined || phcObject.hash === undefined) {
+        throw new AuthenticationError();
+      }
       const nullAppendedPassword = Buffer.from([...password].map(x => x + '\u0000').join(''));
       const hash = crypto.createHash(phcObject.id === 'mssql-sha1' ? 'sha1' : 'sha512');
       hash.update(nullAppendedPassword);
@@ -185,13 +206,31 @@ export default class Users {
       if (!hash.digest().equals(phcObject.hash)) {
         throw new AuthenticationError();
       }
-      await this.changePassword(tr, idx, password);
-    } else if (!await argon2.verify(passwordDigest, password)) {
+    } else if (!await argon2Matches(passwordDigest, password)) {
       throw new AuthenticationError();
     }
 
+    // checked after the password, so only the holder of the password learns the account state
+    if (!result.rows[0].activated) {
+      throw new NotActivatedError();
+    }
+
+    if (legacyDigest) {
+      await this.changePassword(tr, idx, password);
+    }
     await this.model.users.updateLastLoginAt(tr, idx);
     return idx;
+  }
+
+  public async isActivated(tr: Transaction, userIdx: number): Promise<boolean> {
+    const result = await tr.query<{ activated: boolean }>(
+      'SELECT activated FROM users WHERE idx = $1',
+      [userIdx],
+    );
+    if (result.rows.length !== 1) {
+      throw new NoSuchEntryError();
+    }
+    return result.rows[0].activated;
   }
 
   public async updateLastLoginAt(tr: Transaction, userIdx: number): Promise<void> {

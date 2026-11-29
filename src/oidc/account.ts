@@ -1,16 +1,17 @@
 import type { Account } from 'oidc-provider';
 
+export interface OIDCAccountFields {
+  username: string;
+  groups: Array<string>;
+  name: string;
+  student_id: string;
+  email: string;
+}
+
 class OIDCAccount implements Account {
   [key: string]: unknown;
 
-  constructor(
-    public accountId: string,
-    public username: string,
-    public groups: Array<string>,
-    public name: string,
-    public student_id: string,
-    public email: string,
-  ) {}
+  constructor(public accountId: string, private readonly fields: OIDCAccountFields) {}
 
   /**
    * @param use - can either be "id_token" or "userinfo", depending on
@@ -21,13 +22,14 @@ class OIDCAccount implements Account {
    *   or not return them in id tokens but only userinfo and so on.
    */
   async claims() {
+    const { username, groups, name, student_id, email } = this.fields;
     return {
       sub: this.accountId,
-      username: this.username,
-      groups: this.groups,
-      name: this.name,
-      student_id: this.student_id,
-      email: this.email,
+      username,
+      groups,
+      name,
+      student_id,
+      email,
     };
   }
 }

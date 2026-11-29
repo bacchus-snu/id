@@ -3,7 +3,7 @@ import * as request from 'supertest';
 import { v4 as uuid } from 'uuid';
 import type { GroupUserInfo } from '../../src/model/groups.js';
 import { app, model } from '../_setup.js';
-import { createGroup, createGroupRelation, createUser } from '../_test_utils.js';
+import { addVerifiedEmail, createGroup, createGroupRelation, createUser } from '../_test_utils.js';
 
 test('group listing', async t => {
   const username = uuid();
@@ -29,6 +29,7 @@ test('group listing', async t => {
     await createGroupRelation(tr, model, memberGroupIdx, indirectGroupIdx);
 
     const userIdx = await model.users.create(tr, username, password, uuid(), '/bin/bash', 'en');
+    await addVerifiedEmail(tr, model, userIdx);
     await model.users.addUserMembership(tr, userIdx, memberGroupIdx);
     await model.users.addPendingUserMembership(tr, userIdx, pendingGroupIdx);
   }, ['users', 'group_reachable_cache']);
@@ -81,6 +82,7 @@ test('member listing', async t => {
     groupIdx = await createGroup(tr, model);
     await model.groups.setOwnerGroup(tr, groupIdx, ownerGroupIdx);
     userIdx = await model.users.create(tr, username, password, uuid(), '/bin/bash', 'en');
+    await addVerifiedEmail(tr, model, userIdx);
   }, ['users', 'group_reachable_cache']);
 
   const agent = request.agent(app);
@@ -138,6 +140,7 @@ test('pending listing', async t => {
     groupIdx = await createGroup(tr, model);
     await model.groups.setOwnerGroup(tr, groupIdx, groupIdx);
     userIdx = await model.users.create(tr, username, password, uuid(), '/bin/bash', 'en');
+    await addVerifiedEmail(tr, model, userIdx);
   }, ['users', 'group_reachable_cache']);
 
   const agent = request.agent(app);
@@ -194,6 +197,7 @@ test('apply to group', async t => {
   await model.pgDo(async tr => {
     groupIdx = await createGroup(tr, model);
     userIdx = await model.users.create(tr, username, password, uuid(), '/bin/bash', 'en');
+    await addVerifiedEmail(tr, model, userIdx);
   }, ['users', 'group_reachable_cache']);
 
   const agent = request.agent(app);
@@ -244,6 +248,7 @@ test('accept group requests', async t => {
     ownerGroupIdx = await createGroup(tr, model);
 
     userIdx = await model.users.create(tr, username, password, uuid(), '/bin/bash', 'en');
+    await addVerifiedEmail(tr, model, userIdx);
     await model.users.addUserMembership(tr, userIdx, ownerGroupIdx);
 
     memberIdx = await createUser(tr, model);
@@ -296,6 +301,7 @@ test('reject group requests', async t => {
     ownerGroupIdx = await createGroup(tr, model);
 
     userIdx = await model.users.create(tr, username, password, uuid(), '/bin/bash', 'en');
+    await addVerifiedEmail(tr, model, userIdx);
     await model.users.addUserMembership(tr, userIdx, ownerGroupIdx);
 
     memberIdx = await createUser(tr, model);
@@ -345,6 +351,7 @@ test('leave group', async t => {
     groupIdx = await createGroup(tr, model);
 
     userIdx = await model.users.create(tr, username, password, uuid(), '/bin/bash', 'en');
+    await addVerifiedEmail(tr, model, userIdx);
     await model.users.addUserMembership(tr, userIdx, groupIdx);
   }, ['users', 'group_reachable_cache']);
 

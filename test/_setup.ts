@@ -5,6 +5,7 @@ import { Server } from 'node:http';
 import createAPIServer from '../src/api/server.js';
 import type Config from '../src/config.js';
 import Model from '../src/model/model.js';
+import { recordingMailer } from './_test_utils.js';
 
 export let config: Config;
 export let log: Logger;
@@ -17,9 +18,15 @@ test.before(async () => {
     level: config.logLevel,
   });
   model = new Model(config, log);
-  const koa = await createAPIServer(config, log, model);
+  const koa = await createAPIServer(config, log, model, recordingMailer);
   app = koa.listen();
 });
-test.after(() => {
-  app.close();
+test.after.always(async () => {
+  // unset if the before hook failed, whose error must stay the reported one
+  if (app !== undefined) {
+    app.close();
+  }
+  if (model !== undefined) {
+    await model.close();
+  }
 });

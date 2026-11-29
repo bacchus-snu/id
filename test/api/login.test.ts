@@ -3,8 +3,14 @@ import moment from 'moment';
 import * as request from 'supertest';
 import tweetnacl from 'tweetnacl';
 import { v4 as uuid } from 'uuid';
-import { app, config, model } from '../_setup.js';
-import { createAgentForwardedFor } from '../_test_utils.js';
+import { app, config, log, model } from '../_setup.js';
+import {
+  addVerifiedEmail,
+  createAgentForwardedFor,
+  createLoginUser,
+  createOIDCTestServer,
+  startAuthorization,
+} from '../_test_utils.js';
 
 test('test login with credential', async t => {
   let username = '';
@@ -22,6 +28,7 @@ test('test login with credential', async t => {
       '/bin/bash',
       'en',
     );
+    await addVerifiedEmail(tr, model, userIdx);
   }, ['users']);
 
   const agent = request.agent(app);
@@ -243,7 +250,7 @@ test('test checkLogin', async t => {
   await model.pgDo(async tr => {
     username = uuid();
     password = uuid();
-    await model.users.create(
+    const userIdx = await model.users.create(
       tr,
       username,
       password,
@@ -251,6 +258,7 @@ test('test checkLogin', async t => {
       '/bin/bash',
       'en',
     );
+    await addVerifiedEmail(tr, model, userIdx);
   }, ['users']);
 
   const agent = request.agent(app);
@@ -328,4 +336,186 @@ test('test legacy login', async t => {
     member_password: password,
   });
   t.is(response.status, 200);
+});
+
+test('login with a wrong password answers invalid_credentials', async t => {
+  const user = await createLoginUser(model, { email: true });
+  const agent = request.agent(app);
+
+  let response = await agent.post('/api/login').send({
+    username: user.username,
+    password: 'doge!',
+  });
+  t.is(response.status, 401);
+  t.deepEqual(response.body, { error: 'invalid_credentials' });
+
+  response = await agent.post('/api/login').send({ username: uuid(), password: user.password });
+  t.is(response.status, 401);
+  t.deepEqual(response.body, { error: 'invalid_credentials' });
+
+  response = await agent.get('/api/check-login');
+  t.is(response.status, 401);
+});
+
+test('login of a deactivated account with the right password answers account_deactivated', async t => {
+  const user = await createLoginUser(model, { email: true, activated: false });
+  const agent = request.agent(app);
+
+  let response = await agent.post('/api/login').send({
+    username: user.username,
+    password: user.password,
+  });
+  t.is(response.status, 403);
+  t.deepEqual(response.body, { error: 'account_deactivated' });
+
+  response = await agent.get('/api/check-login');
+  t.is(response.status, 401);
+});
+
+test('login of a deactivated account with a wrong password answers invalid_credentials', async t => {
+  const user = await createLoginUser(model, { email: true, activated: false });
+  const agent = request.agent(app);
+
+  const response = await agent.post('/api/login').send({
+    username: user.username,
+    password: 'doge!',
+  });
+  t.is(response.status, 401);
+  t.deepEqual(response.body, { error: 'invalid_credentials' });
+});
+
+test('login of an account without email answers email_required and sets no session', async t => {
+  const user = await createLoginUser(model, { email: false });
+  const agent = request.agent(app);
+
+  let response = await agent.post('/api/login').send({
+    username: user.username,
+    password: user.password,
+  });
+  t.is(response.status, 403);
+  t.deepEqual(Object.keys(response.body).sort(), ['attachToken', 'error']);
+  t.is(response.body.error, 'email_required');
+  t.regex(response.body.attachToken, /^[0-9a-f]{64}$/);
+
+  response = await agent.get('/api/check-login');
+  t.is(response.status, 401);
+});
+
+test('login of a deactivated account without email answers account_deactivated', async t => {
+  const user = await createLoginUser(model, { email: false, activated: false });
+  const agent = request.agent(app);
+
+  const response = await agent.post('/api/login').send({
+    username: user.username,
+    password: user.password,
+  });
+  t.is(response.status, 403);
+  t.deepEqual(response.body, { error: 'account_deactivated' });
+});
+
+test('oauth login with a wrong password answers 401, not 500', async t => {
+  const server = createOIDCTestServer(config, log, model);
+  t.teardown(() => server.close());
+  const user = await createLoginUser(model, { email: true });
+  const agent = request.agent(server);
+  const uid = await startAuthorization(t, agent);
+
+  let response = await agent.post(`/oauth/${uid}/action/login`).send({
+    username: user.username,
+    password: 'doge!',
+  });
+  t.is(response.status, 401);
+  t.deepEqual(response.body, { error: 'invalid_credentials' });
+
+  response = await agent.post(`/oauth/${uid}/action/login`).send({
+    username: uuid(),
+    password: user.password,
+  });
+  t.is(response.status, 401);
+  t.deepEqual(response.body, { error: 'invalid_credentials' });
+
+  // the refusals left the interaction open
+  response = await agent.post(`/oauth/${uid}/action/login`).send({
+    username: user.username,
+    password: user.password,
+  });
+  t.is(response.status, 200);
+  t.regex(response.body.redirectTo, new RegExp(`/o/auth/${uid}$`));
+});
+
+test('oauth login of a deactivated account answers account_deactivated', async t => {
+  const server = createOIDCTestServer(config, log, model);
+  t.teardown(() => server.close());
+  const user = await createLoginUser(model, { email: true, activated: false });
+  const agent = request.agent(server);
+  const uid = await startAuthorization(t, agent);
+
+  let response = await agent.post(`/oauth/${uid}/action/login`).send({
+    username: user.username,
+    password: user.password,
+  });
+  t.is(response.status, 403);
+  t.deepEqual(response.body, { error: 'account_deactivated' });
+
+  response = await agent.get(`/oauth/${uid}/details`);
+  t.is(response.status, 200);
+  t.is(response.body.prompt.name, 'login');
+});
+
+test('oauth login of an account without email answers email_required', async t => {
+  const server = createOIDCTestServer(config, log, model);
+  t.teardown(() => server.close());
+  const user = await createLoginUser(model, { email: false });
+  const agent = request.agent(server);
+  const uid = await startAuthorization(t, agent);
+
+  let response = await agent.post(`/oauth/${uid}/action/login`).send({
+    username: user.username,
+    password: user.password,
+  });
+  t.is(response.status, 403);
+  t.deepEqual(Object.keys(response.body).sort(), ['attachToken', 'error']);
+  t.is(response.body.error, 'email_required');
+  t.regex(response.body.attachToken, /^[0-9a-f]{64}$/);
+
+  // no interaction finished and no session was set
+  response = await agent.get(`/oauth/${uid}/details`);
+  t.is(response.status, 200);
+  t.is(response.body.prompt.name, 'login');
+  response = await agent.get('/api/check-login');
+  t.is(response.status, 401);
+});
+
+test('login of an account without a usable password digest answers invalid_credentials', async t => {
+  const server = createOIDCTestServer(config, log, model);
+  t.teardown(() => server.close());
+
+  for (const activated of [false, true]) {
+    for (
+      const digest of [
+        null,
+        'not-a-phc-string',
+        '$unknown$c2FsdA$aGFzaA',
+        '$argon2id$c2FsdA$aGFzaA',
+        '$argon2id$v=19$m=1,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo',
+      ]
+    ) {
+      const user = await createLoginUser(model, { email: true, activated });
+      await model.pgDo(tr =>
+        tr.query('UPDATE users SET password_digest = $1 WHERE idx = $2', [digest, user.userIdx])
+      );
+      const credentials = { username: user.username, password: user.password };
+      const label = `activated=${activated} digest=${digest}`;
+
+      let response = await request.agent(app).post('/api/login').send(credentials);
+      t.is(response.status, 401, label);
+      t.deepEqual(response.body, { error: 'invalid_credentials' }, label);
+
+      const agent = request.agent(server);
+      const uid = await startAuthorization(t, agent);
+      response = await agent.post(`/oauth/${uid}/action/login`).send(credentials);
+      t.is(response.status, 401, label);
+      t.deepEqual(response.body, { error: 'invalid_credentials' }, label);
+    }
+  }
 });

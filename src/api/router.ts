@@ -6,7 +6,9 @@ import type { Configuration as OIDCConfiguration } from 'oidc-provider';
 import type Config from '../config.js';
 import Model from '../model/model.js';
 import createOIDCRouter from '../oidc/routes.js';
+import type { Mailer } from './email.js';
 import { listAnnouncements } from './handlers/announcements.js';
+import { confirmLoginEmail, sendAttachCode } from './handlers/email_attach.js';
 import { checkVerificationEmailToken, sendVerificationEmail } from './handlers/emails.js';
 import { googleAuth, googleCallback } from './handlers/google.js';
 import {
@@ -40,6 +42,7 @@ export function createRouter(
   oidcProvider: OIDCProvider,
   oidcConfiguration: OIDCConfiguration,
   config: Config,
+  mailer: Mailer,
 ): Router {
   const router = new Router();
   router.use(bodyParser());
@@ -65,9 +68,26 @@ export function createRouter(
    * Login API route.
    * @param username username.
    * @param password password.
-   * 200 if success, 401 if not.
+   * 200 if success, 401 if the username or password is wrong,
+   * 403 with error account_deactivated, or with error email_required and an attachToken.
    */
   router.post('/api/login', login(model));
+  /**
+   * Email step of a login: attach a confirmed address and sign in.
+   * @param attachToken token from the login answered email_required.
+   * @param code code sent to the address.
+   * 200 if success, 401 if not.
+   */
+  router.post('/api/login/email-confirm', confirmLoginEmail(model));
+  /**
+   * Send a code for the email step to an snu.ac.kr address.
+   * @param attachToken token from the login answered email_required.
+   * @param emailLocal local part of the address.
+   * 200 if sent, 400 if invalid, 401 if the token is unknown or expired,
+   * 409 if the address has an owner, 429 if the send limit is reached,
+   * 502 with error mail_failed if the mail server did not take the message (no send is used).
+   */
+  router.post('/api/email/attach/send', sendAttachCode(model, mailer));
   /**
    * PAM Login API route.
    * @param username username.
@@ -99,7 +119,7 @@ export function createRouter(
    */
   router.get('/api/shells', getShells(model));
 
-  router.post('/api/email/verify', sendVerificationEmail(model, config));
+  router.post('/api/email/verify', sendVerificationEmail(model, config, mailer));
   router.post('/api/email/check-token', checkVerificationEmailToken(model));
   router.post('/api/user', createUser(model, config));
 
@@ -123,14 +143,14 @@ export function createRouter(
    * @param emailLocal email local.
    * @param emailDomain email domain.
    */
-  router.post('/api/user/send-password-token', sendChangePasswordEmail(model, config));
+  router.post('/api/user/send-password-token', sendChangePasswordEmail(model, config, mailer));
 
   /**
    * Send username email.
    * @param emailLocal email local.
    * @param emailDomain email domain.
    */
-  router.post('/api/user/send-username', sendUsernameEmail(model, config));
+  router.post('/api/user/send-username', sendUsernameEmail(model, config, mailer));
 
   /**
    * Check password change email token.
