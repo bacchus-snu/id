@@ -89,7 +89,7 @@ export default function AdapterFactory(redisUrl: string, model: Model) {
     async find(id: string): Promise<AdapterPayload | undefined | void> {
       if (this.name === 'Client') {
         try {
-          return model.pgDo(tr => model.oauth.getClientById(tr, id));
+          return await model.pgDo(tr => model.oauth.getClientById(tr, id));
         } catch (e) {
           if (e instanceof NoSuchEntryError) {
             return undefined;
