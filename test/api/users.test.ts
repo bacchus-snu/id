@@ -109,6 +109,33 @@ test.skip('create user step by step', async t => {
   });
 });
 
+test('sign-up answers 409 for an address that has an owner by the time the token is used', async t => {
+  const username = 'a' + crypto.randomBytes(4).toString('hex');
+  let token = '';
+
+  await model.pgDo(async tr => {
+    const emailIdx = await model.emailAddresses.create(tr, uuid(), 'snu.ac.kr');
+    token = await model.emailAddresses.generateVerificationToken(tr, emailIdx);
+    const ownerIdx = await model.users.create(tr, uuid(), uuid(), uuid(), '/bin/bash', 'en');
+    await model.emailAddresses.validate(tr, ownerIdx, emailIdx);
+  }, ['users']);
+
+  const response = await request.agent(app).post('/api/user').send({
+    token,
+    username,
+    password: uuid(),
+    name: uuid(),
+    preferredLanguage: 'en',
+    studentNumbers: ['1111-11111'],
+  });
+  t.is(response.status, 409);
+
+  await model.pgDo(async tr => {
+    const result = await tr.query('SELECT 1 FROM users WHERE username = $1', [username]);
+    t.is(result.rows.length, 0);
+  });
+});
+
 test('get user email addresses', async t => {
   const username = uuid();
   const password = uuid();

@@ -6,6 +6,7 @@ import type Config from '../../config.js';
 import type { EmailAddress } from '../../model/email_addresses.js';
 import {
   ControllableError,
+  EmailInUseError,
   InvalidEmailError,
   NoSuchEntryError,
   ResendLimitExeededError,
@@ -76,7 +77,7 @@ export function createUser(model: Model, config: Config): RouterMiddleware {
         }
       }, ['users']);
     } catch (e) {
-      if (e instanceof UserExistsError) {
+      if (e instanceof UserExistsError || e instanceof EmailInUseError) {
         ctx.status = 409;
         return;
       }

@@ -1,6 +1,11 @@
 import * as crypto from 'crypto';
 import moment from 'moment';
-import { ControllableError, ExpiredTokenError, NoSuchEntryError } from './errors.js';
+import {
+  ControllableError,
+  EmailInUseError,
+  ExpiredTokenError,
+  NoSuchEntryError,
+} from './errors.js';
 import Transaction from './transaction.js';
 
 interface EmailAddressRow {
@@ -42,9 +47,16 @@ export default class EmailAddresses {
     return result.rows[0].idx;
   }
 
+  /**
+   * Give an unowned address to a user.
+   * @throws EmailInUseError if the address already has an owner
+   */
   public async validate(tr: Transaction, userIdx: number, emailAddressIdx: number): Promise<void> {
-    const query = 'UPDATE email_addresses SET owner_idx = $1 WHERE idx = $2';
-    await tr.query(query, [userIdx, emailAddressIdx]);
+    const query = 'UPDATE email_addresses SET owner_idx = $1 WHERE idx = $2 AND owner_idx IS NULL';
+    const result = await tr.query(query, [userIdx, emailAddressIdx]);
+    if (result.rowCount === 0) {
+      throw new EmailInUseError();
+    }
   }
 
   public async isValidatedEmail(tr: Transaction, emailAddressIdx: number): Promise<boolean> {

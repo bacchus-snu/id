@@ -2,6 +2,7 @@ drop table if exists shells cascade;
 drop table if exists users cascade;
 drop table if exists email_addresses cascade;
 drop table if exists email_verification_tokens cascade;
+drop table if exists email_attach_requests cascade;
 drop table if exists password_change_tokens cascade;
 drop table if exists find_username_tokens cascade;
 drop table if exists student_numbers cascade;
@@ -72,6 +73,20 @@ create table email_verification_tokens (
   token text unique not null check (token <> ''),
   expires timestamp with time zone not null,
   resend_count integer not null default 0
+);
+
+-- Email attach request: confirms an email address for an account that has none.
+create table email_attach_requests (
+  idx serial primary key,
+  token_digest text unique not null check (token_digest <> ''),
+  user_idx integer unique not null references users(idx) on delete cascade,
+  email_idx integer references email_addresses(idx) on delete set null,
+  code_digest text,
+  code_expires timestamp with time zone,
+  attempts integer not null default 0,
+  send_count integer not null default 0,
+  expires timestamp with time zone not null,
+  created_at timestamp with time zone not null default now()
 );
 
 -- Password change token.
