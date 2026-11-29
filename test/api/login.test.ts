@@ -285,57 +285,13 @@ test('test checkLogin', async t => {
   t.is(response.status, 401);
 });
 
-test('test legacy login', async t => {
-  let username = '';
-  let password = '';
-  let userIdx = -1;
-  let userMembershipIdx = -1;
-  const trans = {
-    ko: uuid(),
-    en: uuid(),
-  };
-
-  await model.pgDo(async tr => {
-    username = uuid();
-    password = uuid();
-    userIdx = await model.users.create(
-      tr,
-      username,
-      password,
-      uuid(),
-      '/bin/bash',
-      'en',
-    );
-    const groupIdx = await model.groups.create(tr, trans, trans, uuid());
-    userMembershipIdx = await model.users.addUserMembership(tr, userIdx, groupIdx);
-    config.permissions.snucse = [groupIdx];
-  }, ['users', 'group_reachable_cache']);
-
-  const agent = request.agent(app);
-
-  let response;
-
-  response = await agent.post('/Authentication/Login.aspx').send({
-    member_account: username,
-    member_password: 'doge!',
+test('legacy login route is gone', async t => {
+  const user = await createLoginUser(model, { email: true });
+  const response = await request.agent(app).post('/Authentication/Login.aspx').send({
+    member_account: user.username,
+    member_password: user.password,
   });
-  t.is(response.status, 200);
-
-  response = await agent.post('/Authentication/Login.aspx').send({
-    member_account: username,
-    member_password: password,
-  });
-  t.is(response.status, 302);
-
-  // test with insufficient permission
-  await model.pgDo(async tr => {
-    await model.users.deleteUserMembership(tr, userMembershipIdx);
-  });
-  response = await agent.post('/Authentication/Login.aspx').send({
-    member_account: username,
-    member_password: password,
-  });
-  t.is(response.status, 200);
+  t.is(response.status, 404);
 });
 
 test('login with a wrong password answers invalid_credentials', async t => {

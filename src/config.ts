@@ -132,17 +132,7 @@ export interface PosixConfig {
 }
 
 /**
- * Permission configurations.
- */
-export interface PermissionConfig {
-  /**
-   * SNUCSE3 login group idxs.
-   */
-  snucse: Array<number>;
-}
-
-/**
- * Permission configurations.
+ * JWT configurations.
  */
 export interface JWTConfig {
   /**
@@ -233,11 +223,6 @@ export default interface Config {
    * POSIX configuration.
    */
   posix: PosixConfig;
-
-  /**
-   * Permission configuration.
-   */
-  permissions: PermissionConfig;
 
   /**
    * JWT configuration.
