@@ -41,3 +41,22 @@ test('authorization request starts an interaction readable by /oauth/:uid/detail
   t.is(response.status, 200);
   t.is(response.body.prompt.name, 'login');
 });
+
+test('oauth authorize with an unknown client_id answers the OIDC error page, not 500', async t => {
+  // redisURL selects the custom adapter; Client lookups never reach Redis, so the client stays lazy.
+  const server = createAPIServer(
+    { ...config, oidc: { ...config.oidc, redisURL: 'redis://127.0.0.1:1?lazyConnect=true' } },
+    log,
+    model,
+  ).listen();
+  t.teardown(() => server.close());
+
+  const response = await request.agent(server).get('/o/auth').query({
+    client_id: 'no-such-client',
+    response_type: 'code',
+    scope: 'openid',
+    redirect_uri: 'https://example.invalid/cb',
+  });
+  t.is(response.status, 400);
+  t.regex(response.text, /invalid_client/);
+});
