@@ -67,7 +67,9 @@ export function lastMailTo(address: string): MailMessage | undefined {
 
 export const oidcTestClient = {
   clientId: 'test',
+  name: 'Test client',
   redirectUri: 'http://localhost:9999/cb',
+  postLogoutRedirectUri: 'http://localhost:9999/signed-out',
 };
 
 /**
@@ -88,7 +90,9 @@ export function createOIDCTestServer(
     clients: [{
       client_id: oidcTestClient.clientId,
       client_secret: 'secret',
+      client_name: oidcTestClient.name,
       redirect_uris: [oidcTestClient.redirectUri],
+      post_logout_redirect_uris: [oidcTestClient.postLogoutRedirectUri],
       response_types: ['code'],
       grant_types: ['authorization_code'],
       id_token_signed_response_alg: 'ES256',

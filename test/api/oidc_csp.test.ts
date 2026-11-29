@@ -179,11 +179,12 @@ test('end-session request without a session admits its submitting script', async
   t.is(response.status, 303);
   assertPolicy(t, response, []);
   response = await agent.get(pathOf(response.headers.location));
-  t.is(response.status, 200);
-  assertPageScriptsAdmitted(t, response, 0);
+  t.is(response.status, 303);
+  t.is(response.headers.location, '/oauth/signout/success');
+  assertPolicy(t, response, []);
 });
 
-test('end-session request with a session asks without script and signs out on submit', async t => {
+test('end-session request with a session redirects to the sign-out page and back', async t => {
   const server = createOIDCTestServer(config, log, model);
   t.teardown(() => server.close());
   const user = await createLoginUser(model, { email: true });
@@ -195,20 +196,22 @@ test('end-session request with a session asks without script and signs out on su
   t.is(response.status, 200);
 
   response = await agent.get('/o/session/end');
-  t.is(response.status, 200);
-  assertPageScriptsAdmitted(t, response, 0);
-  const form = formOf(t, response.text);
+  t.is(response.status, 303);
+  t.is(response.headers.location, '/oauth/signout');
+  assertPolicy(t, response, []);
 
-  // the page's "sign me out" button submits the form with logout=yes
-  response = await agent.post(pathOf(form.action)).type('form').send({
-    ...form.fields,
+  response = await agent.get('/oauth/end-session');
+  t.is(response.status, 200);
+  response = await agent.post('/o/session/end/confirm').type('form').send({
+    xsrf: response.body.xsrf,
     logout: 'yes',
   });
   t.is(response.status, 303);
   assertPolicy(t, response, []);
   response = await agent.get(pathOf(response.headers.location));
-  t.is(response.status, 200);
-  assertPageScriptsAdmitted(t, response, 0);
+  t.is(response.status, 303);
+  t.is(response.headers.location, '/oauth/signout/success');
+  assertPolicy(t, response, []);
   response = await agent.get('/api/check-login');
   t.is(response.status, 401);
 });
@@ -298,7 +301,14 @@ test('JSON, redirect and not-found responses under /o carry the strict policy', 
 
 test('responses outside /o carry no policy of the provider', async t => {
   const agent = request.agent(app);
-  const paths = ['/api/check-login', '/api/shells', '/oauth/no-such-uid/details', '/no-such-route'];
+  const paths = [
+    '/api/check-login',
+    '/api/shells',
+    '/oauth/no-such-uid/details',
+    '/oauth/end-session',
+    '/oauth/end-session/success',
+    '/no-such-route',
+  ];
 
   for (const path of paths) {
     const response = await agent.get(path);
