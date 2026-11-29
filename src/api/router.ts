@@ -20,7 +20,7 @@ import {
   listPending,
   rejectGroup,
 } from './handlers/groups.js';
-import { checkLogin, login, loginLegacy, loginPAM, logout } from './handlers/login.js';
+import { checkLogin, login, loginPAM, logout } from './handlers/login.js';
 import { getGroup, getPasswd } from './handlers/nss.js';
 import { getShells } from './handlers/shells.js';
 import {
@@ -95,11 +95,6 @@ export function createRouter(
    * 200 if success, 401 if not.
    */
   router.post('/api/login/pam', loginPAM(model));
-  /**
-   * Legacy login API route.
-   * CAUTION: response code 200 means failure in sign in.
-   */
-  router.post('/Authentication/Login.aspx', loginLegacy(model, config));
   /**
    * Logout API route.
    * Always set status code to 200, and clear session store.

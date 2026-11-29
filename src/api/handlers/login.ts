@@ -1,10 +1,8 @@
 import type { RouterMiddleware } from '@koa/router';
 
 import z from 'zod';
-import type Config from '../../config.js';
 import {
   AuthenticationError,
-  AuthorizationError,
   ControllableError,
   NoSuchEntryError,
   NotActivatedError,
@@ -15,11 +13,6 @@ import { SignatureError, verifyPubkeyReq } from '../pubkey.js';
 const loginBodySchema = z.object({
   username: z.string(),
   password: z.string(),
-});
-
-const legacyLoginBodySchema = z.object({
-  member_account: z.string(),
-  member_password: z.string(),
 });
 
 export type PasswordLoginResult =
@@ -120,41 +113,6 @@ export function loginPAM(model: Model): RouterMiddleware {
     }
 
     ctx.status = 200;
-    return;
-  };
-}
-
-export function loginLegacy(model: Model, config: Config): RouterMiddleware {
-  return async ctx => {
-    const bodyResult = legacyLoginBodySchema.safeParse(ctx.request.body);
-    if (!bodyResult.success) {
-      ctx.status = 400;
-      return;
-    }
-
-    const { member_account: username, member_password: password } = bodyResult.data;
-    let userIdx: number;
-    try {
-      await model.pgDo(async tr => {
-        try {
-          userIdx = await model.users.authenticate(tr, username, password);
-          const permittedGroups = config.permissions.snucse;
-          const userReachableGroups = await model.users.getUserReachableGroups(tr, userIdx);
-          const havePermission = permittedGroups.some(group => userReachableGroups.has(group));
-          if (!havePermission) {
-            throw new AuthorizationError();
-          }
-        } catch (e) {
-          // 200 means failure
-          ctx.status = 200;
-          throw e;
-        }
-      });
-    } catch (e) {
-      return;
-    }
-
-    ctx.status = 302;
     return;
   };
 }

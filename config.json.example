@@ -42,9 +42,6 @@
     "password": "INSERT_PASSWORD_HERE",
     "database": "id"
   },
-  "permissions": {
-    "snucse": [1]
-  },
   "google": {
     "clientId": "INSERT_GOOGLE_CLIENT_ID",
     "clientSecret": "INSERT_GOOGLE_CLIENT_SECRET",
