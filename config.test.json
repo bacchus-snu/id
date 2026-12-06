@@ -48,15 +48,7 @@
     "issuer": "bacchus:id",
     "audience": "bacchus:some_service"
   },
-  "google": {
-    "clientId": "test-client-id",
-    "clientSecret": "test-client-secret",
-    "redirectUri": "http://localhost:50080/api/google/callback",
-    "frontendUrl": "http://localhost:3000",
-    "targetDepartments": ["컴퓨터공학부"],
-    "targetGroupIdentifier": "major"
-  },
-  "oidc": {
+ "oidc": {
     "issuer": "http://localhost:3000/o",
     "cookieKey": "ZHarLSnCayTOwuih",
     "jwks": {
@@ -65,5 +57,21 @@
     "devInteractions": false,
     "deviceFlow": false,
     "revocation": false
+  },
+  "enrollmentCertificate": {
+    "department": "컴퓨터공학부",
+    "groupIdentifiers": {
+      "undergraduate": {
+        "major": "undergraduate-major",
+        "doubleMajor": "undergraduate-double-major",
+        "minor": "undergraduate-minor"
+      },
+      "graduate": {
+        "major": "graduate-major",
+        "doubleMajor": "graduate-double-major",
+        "minor": "graduate-minor"
+      }
+    },
+    "maxAgeDays": 30
   }
 }
