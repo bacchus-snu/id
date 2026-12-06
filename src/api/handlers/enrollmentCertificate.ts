@@ -48,6 +48,7 @@ const FAILURE_STATUS: Record<EnrollmentCertificateFailure, number> = {
   not_found: 404,
   expired: 400,
   upstream_failure: 502,
+  original_unavailable: 502,
   original_unreadable: 502,
   unsupported_program: 422,
 };

@@ -6,7 +6,7 @@ import { readOriginal } from './ozd.js';
 
 const VERIFY_URL =
   'https://shine.snu.ac.kr/cer/icis/cdpr/findCertDispPrn.action?cscLocale=ko_KR&strPgmCd=';
-const ORIGINAL_BASE_URL = 'https://report.snu.ac.kr/ozReport/ozd/';
+const ORIGINAL_BASE_URL = 'https://report.snu.ac.kr/ozReport/ozd_shine/';
 const REQUEST_TIMEOUT_MS = 15_000;
 
 const ISSUE_NUMBER_PATTERN =
@@ -20,6 +20,7 @@ export type EnrollmentCertificateFailure =
   | 'not_found'
   | 'expired'
   | 'upstream_failure'
+  | 'original_unavailable'
   | 'original_unreadable'
   | 'unsupported_program';
 
@@ -148,20 +149,23 @@ async function verifyIssueNumber(issueNo: string): Promise<VerificationRow | nul
 }
 
 async function fetchOriginal(issueNo: string): Promise<Buffer> {
-  let response: Response;
   try {
-    response = await fetch(`${ORIGINAL_BASE_URL}${issueNo}.ozd`, {
+    const response = await fetch(`${ORIGINAL_BASE_URL}${issueNo}.ozd`, {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch {
+    if (response.status === 404) {
+      throw new EnrollmentCertificateError('original_unavailable');
+    }
+    if (!response.ok) {
+      throw new EnrollmentCertificateError('upstream_failure');
+    }
+    return Buffer.from(await response.arrayBuffer());
+  } catch (error) {
+    if (error instanceof EnrollmentCertificateError) {
+      throw error;
+    }
     throw new EnrollmentCertificateError('upstream_failure');
   }
-
-  if (!response.ok) {
-    throw new EnrollmentCertificateError('upstream_failure');
-  }
-
-  return Buffer.from(await response.arrayBuffer());
 }
 
 function sameMajor(left: CertificateMajor, right: CertificateMajor): boolean {
