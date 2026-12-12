@@ -128,7 +128,8 @@ create table groups (
   name_en text not null check (name_en <> ''),
   description_ko text not null check (description_ko <> ''),
   description_en text not null check (description_en <> ''),
-  identifier text not null unique check (identifier <> '')
+  identifier text not null unique check (identifier <> ''),
+  display_order integer
 );
 
 -- OR relationship for groups.
