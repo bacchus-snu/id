@@ -10,7 +10,7 @@ import type { Mailer } from './email.js';
 import { listAnnouncements } from './handlers/announcements.js';
 import { confirmLoginEmail, sendAttachCode } from './handlers/email_attach.js';
 import { checkVerificationEmailToken, sendVerificationEmail } from './handlers/emails.js';
-import { googleAuth, googleCallback } from './handlers/google.js';
+import { verifyEnrollmentCertificate } from './handlers/enrollmentCertificate.js';
 import {
   acceptGroup,
   applyGroup,
@@ -118,9 +118,7 @@ export function createRouter(
   router.post('/api/email/check-token', checkVerificationEmailToken(model));
   router.post('/api/user', createUser(model, config));
 
-  // Google OAuth2 for department verification
-  router.get('/api/google/auth', googleAuth(config));
-  router.get('/api/google/callback', googleCallback(model, config));
+  router.post('/api/enrollment-certificate', verifyEnrollmentCertificate(model, config));
 
   // Delete student number / email
   router.delete('/api/user/student-numbers', deleteStudentNumber(model));

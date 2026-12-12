@@ -1107,6 +1107,7 @@ __metadata:
     supertest: "npm:^7.3.1"
     tweetnacl: "npm:^1.0.3"
     typescript: "npm:7.0.2"
+    unpdf: "npm:^2.2.3"
     uuid: "npm:^14.0.3"
     zod: "npm:^4.6.7"
   languageName: unknown
@@ -3532,6 +3533,21 @@ __metadata:
   version: 0.4.1
   resolution: "unicorn-magic@npm:0.4.1"
   checksum: 10c0/cfca4505b083518e95280aac12bf623767467b2762e0b14886c5bed513d10c50816dd0c1ae43bd6aae4bc41835ffb657690c50a97b99d847d20c85599f8921be
+  languageName: node
+  linkType: hard
+
+"unpdf@npm:^2.2.3":
+  version: 2.2.3
+  resolution: "unpdf@npm:2.2.3"
+  peerDependencies:
+    "@napi-rs/canvas": ^0.1.69 || ^1.0.0
+    pdfjs-dist: "*"
+  peerDependenciesMeta:
+    "@napi-rs/canvas":
+      optional: true
+    pdfjs-dist:
+      optional: true
+  checksum: 10c0/26ead89d84f08279984ffe44cea367c3a6a11e84b00aa5f2265937a5efd05b1c460c8bc69444964908986758b9d341b883db9e1ae30f46e26b92e1d3bdbaa483
   languageName: node
   linkType: hard
 

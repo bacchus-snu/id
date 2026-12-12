@@ -158,13 +158,15 @@ export interface JWTConfig {
   audience: string;
 }
 
-export interface GoogleOAuthConfig {
-  clientId: string;
-  clientSecret: string;
-  redirectUri: string;
-  frontendUrl: string;
-  targetDepartments: Array<string>;
-  targetGroupIdentifier: string;
+export interface EnrollmentCertificateConfig {
+  department: string;
+
+  groupIdentifiers: {
+    undergraduate: string;
+    graduate: string;
+  };
+
+  maxAgeDays: number;
 }
 
 export interface OIDCConfig {
@@ -234,8 +236,5 @@ export default interface Config {
    */
   oidc: OIDCConfig;
 
-  /**
-   * Google OAuth2 configuration for department verification.
-   */
-  google: GoogleOAuthConfig;
+  enrollmentCertificate: EnrollmentCertificateConfig;
 }
