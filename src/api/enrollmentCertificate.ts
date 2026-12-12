@@ -225,24 +225,18 @@ export function certificateGroupIdentifiers(
     if (major.department !== config.department) {
       continue;
     }
-    let kind: 'major' | 'doubleMajor' | 'minor';
-    switch (major.type) {
-      case '주전공':
-        kind = 'major';
-        break;
-      case '복수전공':
-        kind = 'doubleMajor';
-        break;
-      case '부전공':
-        kind = 'minor';
-        break;
-      default:
-        continue;
+    const { type, academicLevel } = major;
+    if (type !== '주전공' && type !== '복수전공') {
+      continue;
     }
-    if (major.academicLevel === null) {
+    if (academicLevel === null) {
       throw new EnrollmentCertificateError('unsupported_program');
     }
-    identifiers.add(config.groupIdentifiers[major.academicLevel][kind]);
+    if (academicLevel === 'undergraduate') {
+      identifiers.add(config.groupIdentifiers.undergraduate);
+    } else if (type === '주전공') {
+      identifiers.add(config.groupIdentifiers.graduate);
+    }
   }
   return [...identifiers];
 }

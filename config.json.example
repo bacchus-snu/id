@@ -65,16 +65,8 @@
   "enrollmentCertificate": {
     "department": "컴퓨터공학부",
     "groupIdentifiers": {
-      "undergraduate": {
-        "major": "undergraduate-major",
-        "doubleMajor": "undergraduate-double-major",
-        "minor": "undergraduate-minor"
-      },
-      "graduate": {
-        "major": "graduate-major",
-        "doubleMajor": "graduate-double-major",
-        "minor": "graduate-minor"
-      }
+      "undergraduate": "undergraduate",
+      "graduate": "graduate"
     },
     "maxAgeDays": 30
   }

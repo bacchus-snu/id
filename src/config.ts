@@ -161,11 +161,10 @@ export interface JWTConfig {
 export interface EnrollmentCertificateConfig {
   department: string;
 
-  groupIdentifiers: Record<'undergraduate' | 'graduate', {
-    major: string;
-    doubleMajor: string;
-    minor: string;
-  }>;
+  groupIdentifiers: {
+    undergraduate: string;
+    graduate: string;
+  };
 
   maxAgeDays: number;
 }
