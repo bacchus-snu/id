@@ -1,0 +1,31 @@
+diff --git a/index.js b/index.js
+index ec6c8ee12cc2a1dba37132f7c1edcbb95100a153..248b246cd387dd224f3a606d36a96dda366bfc59 100644
+--- a/index.js
++++ b/index.js
+@@ -1,5 +1,5 @@
+ var fs = require('fs');
+ var ncp = require('ncp').ncp;
+ var path = require('path');
+-var rimraf = require('rimraf');
++var rimraf = require('rimraf').rimraf;
+ var mkdirp = require('mkdirp');
+@@ -89,17 +89,14 @@ function moveDirAcrossDevice(source, dest, clobber, limit, cb) {
+     limit: limit,
+   };
+   if (clobber) {
+-    rimraf(dest, { disableGlob: true }, function(err) {
+-      if (err) return cb(err);
+-      startNcp();
+-    });
++    rimraf(dest).then(startNcp, cb);
+   } else {
+     startNcp();
+   }
+   function startNcp() {
+     ncp(source, dest, options, function(errList) {
+       if (errList) return cb(errList[0]);
+-      rimraf(source, { disableGlob: true }, cb);
++      rimraf(source).then(function() { cb(); }, cb);
+     });
+   }
+ }
