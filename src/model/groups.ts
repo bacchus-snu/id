@@ -27,6 +27,7 @@ interface GroupUserInfoRow {
   description_ko: string;
   description_en: string;
   identifier: string;
+  display_order: number | null;
   is_pending: boolean;
   is_member: boolean;
   is_direct_member: boolean;
@@ -38,6 +39,7 @@ export interface GroupUserInfo {
   name: Translation;
   description: Translation;
   identifier: string;
+  displayOrder: number | null;
   isMember: boolean;
   isDirectMember: boolean;
   isPending: boolean;
@@ -130,13 +132,14 @@ export default class Groups {
     WITH
       umem AS (SELECT user_idx, group_idx FROM user_memberships WHERE user_idx = $1),
       pend_umem AS (SELECT user_idx, group_idx FROM pending_user_memberships WHERE user_idx = $1)
-    SELECT DISTINCT ON (g.idx)
+    SELECT DISTINCT ON (g.display_order, g.idx)
       g.idx,
       g.name_ko,
       g.name_en,
       g.description_ko,
       g.description_en,
       g.identifier,
+      g.display_order,
       (umem.user_idx IS NOT NULL) AS is_member,
       (dir.user_idx IS NOT NULL) AS is_direct_member,
       (pend_umem.user_idx IS NOT NULL) AS is_pending,
@@ -147,7 +150,7 @@ export default class Groups {
     LEFT JOIN umem dir ON dir.group_idx = g.idx
     LEFT JOIN pend_umem ON pend_umem.group_idx = g.idx
     WHERE g.owner_group_idx IS NOT NULL
-    ORDER BY g.idx, umem.user_idx
+    ORDER BY g.display_order NULLS LAST, g.idx, umem.user_idx
     `;
     const result = await tr.query<GroupUserInfoRow>(query, [userIdx]);
     return result.rows.map(row => this.rowToGroupUserInfo(row));
@@ -286,6 +289,7 @@ export default class Groups {
         en: row.description_en,
       },
       identifier: row.identifier,
+      displayOrder: row.display_order,
       isPending: row.is_pending,
       isMember: row.is_member,
       isDirectMember: row.is_direct_member,
