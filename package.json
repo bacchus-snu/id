@@ -26,7 +26,7 @@
     "@koa/cors": "^5.0.0",
     "@koa/router": "^15.7.0",
     "@phc/format": "^1.0.0",
-    "argon2": "^0.45.1",
+    "argon2": "^0.45.2",
     "bunyan": "^1.8.15",
     "ioredis": "^6.0.0",
     "jose": "^6.2.13",
@@ -53,7 +53,7 @@
     "@types/oidc-provider": "^9.12.1",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
-    "ava": "^8.1.0",
+    "ava": "^8.6.0",
     "dprint": "^0.64.1",
     "oxlint": "1.89.0",
     "supertest": "^7.3.1",
@@ -63,8 +63,10 @@
   "resolutions": {
     "supertap@npm:^3.0.1": "patch:supertap@npm%3A3.0.1#~/.yarn/patches/supertap-npm-3.0.1-d7c04bcbf0.patch",
     "undici": "^8.12.3",
+    "@mapbox/node-pre-gyp/tar": "^8.1.7",
+    "mv/rimraf": "^6.1.4",
     "qs": "^6.16.1",
-    "brace-expansion": "^1.1.21",
-    "js-yaml": "^4.3.2"
+    "js-yaml": "^4.3.2",
+    "mv@npm:~2": "patch:mv@npm%3A2.1.1#~/.yarn/patches/mv-npm-2.1.1-4c2aca3831.patch"
   }
 }
