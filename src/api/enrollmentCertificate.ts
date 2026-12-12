@@ -4,18 +4,21 @@ import type { EnrollmentCertificateConfig } from '../config.js';
 
 import { readOriginal } from './ozd.js';
 
-const VERIFY_URL =
-  'https://shine.snu.ac.kr/cer/icis/cdpr/findCertDispPrn.action?cscLocale=ko_KR&strPgmCd=';
+const SHINE_ORIGIN = 'https://shine.snu.ac.kr';
+const VERIFY_PAGE =
+  `${SHINE_ORIGIN}/shine/com/popup/PopCommonDirect.html?url=/shine/uni/cer/icis/CertIssuCfmInq.html`;
+const VERIFY_URL = `${SHINE_ORIGIN}/cer/icis/cdpr/findCertDispPrn.action?cscLocale=ko_KR&strPgmCd=`;
+const ENROLLMENT_CERTIFICATE_CODE = '02';
 const ORIGINAL_BASE_URL = 'https://report.snu.ac.kr/ozReport/ozd_shine/';
 const REQUEST_TIMEOUT_MS = 15_000;
 
 const ISSUE_NUMBER_PATTERN =
   /(?:원본\s*대조\s*번호|AUTHENTICATION\s+NO)\s*:?\s*([0-9A-F]{4})\s*-\s*([0-9A-F]{4})\s*-\s*([0-9A-F]{4})\s*-\s*([0-9A-F]{4})/i;
-const BARE_ISSUE_NUMBER_PATTERN = /\b([0-9A-F]{4})-([0-9A-F]{4})-([0-9A-F]{4})-([0-9A-F]{4})\b/;
-const ISSUE_NUMBER_SHAPE = /^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/;
 
 export type EnrollmentCertificateFailure =
   | 'pdf_unreadable'
+  | 'electronic_certificate_required'
+  | 'not_enrollment_certificate'
   | 'issue_number_not_found'
   | 'not_found'
   | 'expired'
@@ -88,6 +91,10 @@ async function readPdfText(pdf: Buffer): Promise<string> {
 
   try {
     const document = await loadingTask.promise;
+    const { info } = await document.getMetadata();
+    if (!('IsSignaturesPresent' in info) || info.IsSignaturesPresent !== true) {
+      throw new EnrollmentCertificateError('electronic_certificate_required');
+    }
     let text = '';
     for (let page = 1; page <= document.numPages; page++) {
       const content = await (await document.getPage(page)).getTextContent();
@@ -99,7 +106,10 @@ async function readPdfText(pdf: Buffer): Promise<string> {
       text += '\n';
     }
     return text;
-  } catch {
+  } catch (error) {
+    if (error instanceof EnrollmentCertificateError) {
+      throw error;
+    }
     throw new EnrollmentCertificateError('pdf_unreadable');
   } finally {
     await loadingTask.destroy();
@@ -108,7 +118,7 @@ async function readPdfText(pdf: Buffer): Promise<string> {
 
 export async function readIssueNumber(pdf: Buffer): Promise<string> {
   const text = await readPdfText(pdf);
-  const match = ISSUE_NUMBER_PATTERN.exec(text) ?? BARE_ISSUE_NUMBER_PATTERN.exec(text);
+  const match = ISSUE_NUMBER_PATTERN.exec(text);
   if (!match) {
     throw new EnrollmentCertificateError('issue_number_not_found');
   }
@@ -126,6 +136,8 @@ async function verifyIssueNumber(issueNo: string): Promise<VerificationRow | nul
         'Content-Type': 'application/extJs+sua; charset=utf-8',
         'Accept': 'application/json, text/javascript, */*; q=0.01',
         'X-Requested-With': 'XMLHttpRequest',
+        'Origin': SHINE_ORIGIN,
+        'Referer': VERIFY_PAGE,
       },
       body: JSON.stringify({ SNU: { ocy1, ocy2, ocy3, ocy4, rowStatus: 'insert' } }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -246,13 +258,15 @@ export async function verifyEnrollmentCertificate(
   options: { maxAgeDays: number },
 ): Promise<VerifiedEnrollmentCertificate> {
   const issueNo = await readIssueNumber(pdf);
-  if (!ISSUE_NUMBER_SHAPE.test(issueNo)) {
-    throw new EnrollmentCertificateError('issue_number_not_found');
-  }
-
   const verification = await verifyIssueNumber(issueNo);
   if (!verification) {
     throw new EnrollmentCertificateError('not_found');
+  }
+  if (verification.orginlCmprsnNo !== issueNo) {
+    throw new EnrollmentCertificateError('upstream_failure');
+  }
+  if (verification.certCd !== ENROLLMENT_CERTIFICATE_CODE) {
+    throw new EnrollmentCertificateError('not_enrollment_certificate');
   }
 
   const issuedAt = moment.utc(verification.issuDt, 'YYYYMMDD', true);
@@ -264,11 +278,7 @@ export async function verifyEnrollmentCertificate(
     throw new EnrollmentCertificateError('expired');
   }
 
-  if (!ISSUE_NUMBER_SHAPE.test(verification.orginlCmprsnNo)) {
-    throw new EnrollmentCertificateError('upstream_failure');
-  }
-
-  const original = await fetchOriginal(verification.orginlCmprsnNo);
+  const original = await fetchOriginal(issueNo);
   return {
     issuedDate: verification.issuDt,
     certificate: readEnrollmentCertificate(original),

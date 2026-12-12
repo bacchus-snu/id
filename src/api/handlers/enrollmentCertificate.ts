@@ -44,6 +44,8 @@ function normalizeName(name: string): string {
 
 const FAILURE_STATUS: Record<EnrollmentCertificateFailure, number> = {
   pdf_unreadable: 400,
+  electronic_certificate_required: 422,
+  not_enrollment_certificate: 422,
   issue_number_not_found: 422,
   not_found: 404,
   expired: 400,
