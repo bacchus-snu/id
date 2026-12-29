@@ -169,6 +169,27 @@ export function delay(timeInMilliseconds: number) {
   });
 }
 
+/**
+ * Wait until another transaction waits for a row or an advisory lock that the given one holds.
+ * The other one needs a pool connection of its own while this one is held: call it from a serial
+ * test only, as concurrent tests may have taken the rest of the pool.
+ */
+export async function untilBlocking(tr: Transaction): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    const { rows } = await tr.query<{ blocking: boolean }>(
+      `SELECT EXISTS (
+        SELECT 1 FROM pg_locks
+        WHERE NOT granted AND locktype <> 'relation' AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+      ) AS blocking`,
+    );
+    if (rows[0].blocking) {
+      return;
+    }
+    await delay(50);
+  }
+  throw new Error('no transaction waits for this one');
+}
+
 export function createAgentForwardedFor(
   app: Server,
   forwardedFor: string,

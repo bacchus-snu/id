@@ -1,7 +1,8 @@
 import type { RouterMiddleware } from '@koa/router';
 import z from 'zod';
-import { BadParameterError } from '../../model/errors.js';
+import { BadParameterError, ControllableError } from '../../model/errors.js';
 import Model from '../../model/model.js';
+import type Transaction from '../../model/transaction.js';
 import type { User } from '../../model/users.js';
 
 export function listGroups(model: Model): RouterMiddleware {
@@ -137,18 +138,72 @@ export function applyGroup(model: Model): RouterMiddleware {
         await model.pgDo(async tr => {
           const group = await model.groups.getByIdx(tr, gid);
 
-          const check = !group.ownerGroupIdx
-            || await model.users.hasPendingUserMembership(tr, userIdx, group.idx)
-            || await model.users.hasUserMembership(tr, userIdx, group.idx);
-          if (check) {
-            ctx.status = 400;
-            return;
+          if (group.ownerGroupIdxs.length === 0) {
+            throw new BadParameterError();
           }
 
           await model.users.addPendingUserMembership(tr, userIdx, group.idx);
           ctx.status = 200;
         });
       } catch (e) {
+        if (e instanceof ControllableError) {
+          ctx.status = 400;
+          return;
+        }
+        ctx.status = 500;
+        throw e;
+      }
+    } else {
+      ctx.status = 401;
+      return;
+    }
+    await next();
+  };
+}
+
+/**
+ * An owner's action on every listed entry of a group, or on none of them.
+ * @param act returns the number of entries it changed.
+ */
+function ownerAction<T>(
+  model: Model,
+  entrySchema: z.ZodType<T>,
+  act: (tr: Transaction, groupIdx: number, entries: Array<T>) => Promise<number>,
+): RouterMiddleware {
+  const bodySchema = entrySchema.array().nonempty();
+
+  return async (ctx, next) => {
+    if (typeof ctx.state.userIdx === 'number') {
+      const gid = Number(ctx.params.gid);
+
+      const bodyResult = bodySchema.safeParse(ctx.request.body);
+      if (!bodyResult.success) {
+        ctx.status = 400;
+        return;
+      }
+      const entries = [...new Set(bodyResult.data)];
+
+      try {
+        await model.pgDo(async tr => {
+          const group = await model.groups.getByIdx(tr, gid);
+
+          const owner = await model.groups.checkOwner(tr, group.idx, ctx.state.userIdx);
+          if (!owner) {
+            ctx.status = 403;
+            return;
+          }
+
+          if (await act(tr, group.idx, entries) !== entries.length) {
+            throw new BadParameterError();
+          }
+
+          ctx.status = 200;
+        });
+      } catch (e) {
+        if (e instanceof ControllableError) {
+          ctx.status = 400;
+          return;
+        }
         ctx.status = 500;
         throw e;
       }
@@ -161,113 +216,61 @@ export function applyGroup(model: Model): RouterMiddleware {
 }
 
 export function acceptGroup(model: Model): RouterMiddleware {
-  const bodySchema = z.number().array().nonempty();
-
-  return async (ctx, next) => {
-    if (typeof ctx.state.userIdx === 'number') {
-      const gid = Number(ctx.params.gid);
-
-      const bodyResult = bodySchema.safeParse(ctx.request.body);
-      if (!bodyResult.success) {
-        ctx.status = 400;
-        return;
-      }
-      const users = bodyResult.data;
-
-      try {
-        await model.pgDo(async tr => {
-          const group = await model.groups.getByIdx(tr, gid);
-
-          const owner = await model.groups.checkOwner(tr, group.idx, ctx.state.userIdx);
-          if (!owner) {
-            ctx.status = 403;
-            return;
-          }
-
-          const result = await model.users.acceptUserMemberships(tr, group.idx, users);
-          if (result !== users.length) {
-            ctx.status = 400;
-            return;
-          }
-
-          ctx.status = 200;
-        });
-      } catch (e) {
-        ctx.status = 500;
-        throw e;
-      }
-    } else {
-      ctx.status = 401;
-      return;
-    }
-    await next();
-  };
+  return ownerAction(
+    model,
+    z.number(),
+    (tr, groupIdx, users) => model.users.acceptUserMemberships(tr, groupIdx, users),
+  );
 }
 
 export function rejectGroup(model: Model): RouterMiddleware {
-  const bodySchema = z.number().array().nonempty();
+  return ownerAction(
+    model,
+    z.number(),
+    (tr, groupIdx, users) => model.users.rejectUserMemberships(tr, groupIdx, users),
+  );
+}
 
-  return async (ctx, next) => {
-    if (typeof ctx.state.userIdx === 'number') {
-      const gid = Number(ctx.params.gid);
+export function removeFromGroup(model: Model): RouterMiddleware {
+  return ownerAction(
+    model,
+    z.number(),
+    (tr, groupIdx, users) => model.users.removeUserMemberships(tr, groupIdx, users),
+  );
+}
 
-      const bodyResult = bodySchema.safeParse(ctx.request.body);
-      if (!bodyResult.success) {
-        ctx.status = 400;
-        return;
-      }
-      const users = bodyResult.data;
-
-      try {
-        await model.pgDo(async tr => {
-          const group = await model.groups.getByIdx(tr, gid);
-
-          const owner = await model.groups.checkOwner(tr, group.idx, ctx.state.userIdx);
-          if (!owner) {
-            ctx.status = 403;
-            return;
-          }
-
-          const result = await model.users.rejectUserMemberships(tr, group.idx, users);
-          if (result !== users.length) {
-            ctx.status = 400;
-            return;
-          }
-
-          ctx.status = 200;
-        });
-      } catch (e) {
-        ctx.status = 500;
-        throw e;
-      }
-    } else {
-      ctx.status = 401;
-      return;
-    }
-    await next();
-  };
+export function addToGroup(model: Model): RouterMiddleware {
+  return ownerAction(
+    model,
+    z.string(),
+    (tr, groupIdx, usernames) => model.users.joinGroupByUsernames(tr, groupIdx, usernames),
+  );
 }
 
 export function leaveGroup(model: Model): RouterMiddleware {
   return async (ctx, next) => {
     if (typeof ctx.state.userIdx === 'number') {
+      const users = [ctx.state.userIdx];
       const gid = Number(ctx.params.gid);
 
       try {
         await model.pgDo(async tr => {
           const group = await model.groups.getByIdx(tr, gid);
 
-          const result = await model.users.rejectUserMemberships(tr, group.idx, [
-            ctx.state.userIdx,
-          ]);
-          if (result !== 1) {
-            ctx.status = 400;
-            return;
+          // An accepted request becomes a membership: requests first, so that neither is missed.
+          const rejected = await model.users.rejectUserMemberships(tr, group.idx, users);
+          const removed = await model.users.removeUserMemberships(tr, group.idx, users);
+          if (rejected + removed === 0) {
+            throw new BadParameterError();
           }
 
           ctx.status = 200;
         });
       } catch (e) {
+        if (e instanceof ControllableError) {
+          ctx.status = 400;
+          return;
+        }
         ctx.status = 500;
         throw e;
       }

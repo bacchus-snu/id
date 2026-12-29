@@ -2,15 +2,19 @@ import * as phc from '@phc/format';
 import * as argon2 from 'argon2';
 import * as crypto from 'crypto';
 import moment from 'moment';
+import pg from 'pg';
 import {
   AuthenticationError,
   BadParameterError,
   ExpiredTokenError,
+  MembershipConflictError,
   NoSuchEntryError,
   NotActivatedError,
 } from './errors.js';
 import Model from './model.js';
 import Transaction from './transaction.js';
+
+const PSQL_UNIQUE_VIOLATION = '23505';
 
 // see language enum in schema.sql
 export type Language = 'ko' | 'en';
@@ -382,6 +386,32 @@ export default class Users {
     return result.rows[0].idx;
   }
 
+  /**
+   * @returns false if the user is a member already.
+   */
+  public async joinGroup(tr: Transaction, userIdx: number, groupIdx: number): Promise<boolean> {
+    const query = 'INSERT INTO user_memberships(user_idx, group_idx) VALUES ($1, $2) '
+      + 'ON CONFLICT (user_idx, group_idx) DO NOTHING RETURNING idx';
+    const result = await tr.query(query, [userIdx, groupIdx]);
+    return result.rows.length === 1;
+  }
+
+  /**
+   * Usernames that are unknown or belong to a member are skipped.
+   * @returns the number of users who joined.
+   */
+  public async joinGroupByUsernames(
+    tr: Transaction,
+    groupIdx: number,
+    usernames: Array<string>,
+  ): Promise<number> {
+    const query = 'INSERT INTO user_memberships(user_idx, group_idx) '
+      + 'SELECT idx, $1 FROM users WHERE username = ANY($2) ORDER BY idx '
+      + 'ON CONFLICT (user_idx, group_idx) DO NOTHING RETURNING idx';
+    const result = await tr.query(query, [groupIdx, usernames]);
+    return result.rows.length;
+  }
+
   public async deleteUserMembership(tr: Transaction, userMembershipIdx: number): Promise<number> {
     const query = 'DELETE FROM user_memberships WHERE idx = $1 RETURNING idx';
     const result = await tr.query<{ idx: number }>(query, [userMembershipIdx]);
@@ -456,8 +486,15 @@ export default class Users {
   ): Promise<number> {
     const query =
       'INSERT INTO pending_user_memberships (user_idx, group_idx) VALUES ($1, $2) RETURNING idx';
-    const result = await tr.query<{ idx: number }>(query, [userIdx, groupIdx]);
-    return result.rows[0].idx;
+    try {
+      const result = await tr.query<{ idx: number }>(query, [userIdx, groupIdx]);
+      return result.rows[0].idx;
+    } catch (e) {
+      if (e instanceof pg.DatabaseError && e.code === PSQL_UNIQUE_VIOLATION) {
+        throw new MembershipConflictError();
+      }
+      throw e;
+    }
   }
 
   public async deletePendingUserMembership(
@@ -519,13 +556,21 @@ export default class Users {
     groupIdx: number,
     userIdx: Array<number>,
   ): Promise<number> {
-    const query1 =
+    const query =
       'DELETE FROM pending_user_memberships WHERE group_idx = $1 AND user_idx = ANY($2) RETURNING user_idx';
-    const query2 =
+    const result = await tr.query(query, [groupIdx, userIdx]);
+    return result.rows.length;
+  }
+
+  public async removeUserMemberships(
+    tr: Transaction,
+    groupIdx: number,
+    userIdx: Array<number>,
+  ): Promise<number> {
+    const query =
       'DELETE FROM user_memberships WHERE group_idx = $1 AND user_idx = ANY($2) RETURNING user_idx';
-    const result1 = await tr.query(query1, [groupIdx, userIdx]);
-    const result2 = await tr.query(query2, [groupIdx, userIdx]);
-    return result1.rows.length + result2.rows.length;
+    const result = await tr.query(query, [groupIdx, userIdx]);
+    return result.rows.length;
   }
 
   public async getAllPendingUserMemberships(
@@ -564,6 +609,18 @@ export default class Users {
     }
 
     return groupSet;
+  }
+
+  public async getReachableGroupIdentifiers(
+    tr: Transaction,
+    userIdx: number,
+  ): Promise<Array<string>> {
+    const groupSet = await this.getUserReachableGroups(tr, userIdx);
+    const result = await tr.query<{ identifier: string }>(
+      'SELECT identifier FROM groups WHERE idx = ANY($1)',
+      [[...groupSet]],
+    );
+    return result.rows.map(row => row.identifier);
   }
 
   public async getUserIdxByPasswordToken(tr: Transaction, token: string): Promise<number> {

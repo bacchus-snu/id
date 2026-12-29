@@ -4,7 +4,7 @@ import type { Translation } from './translation.js';
 
 interface GroupRow {
   idx: number;
-  owner_group_idx: number | null;
+  owner_group_idxs: Array<number>;
   name_ko: string;
   name_en: string;
   description_ko: string;
@@ -14,10 +14,18 @@ interface GroupRow {
 
 export interface Group {
   idx: number;
-  ownerGroupIdx: number | null;
+  ownerGroupIdxs: Array<number>;
   name: Translation;
   description: Translation;
   identifier: string;
+}
+
+export interface GroupService {
+  identifier: string;
+  name: Translation;
+  url: string | null;
+  color: string;
+  underMaintenance: boolean;
 }
 
 interface GroupUserInfoRow {
@@ -32,6 +40,7 @@ interface GroupUserInfoRow {
   is_member: boolean;
   is_direct_member: boolean;
   is_owner: boolean;
+  services: Array<GroupService>;
 }
 
 export interface GroupUserInfo {
@@ -44,6 +53,7 @@ export interface GroupUserInfo {
   isDirectMember: boolean;
   isPending: boolean;
   isOwner: boolean;
+  services: Array<GroupService>;
 }
 
 interface GroupReachable {
@@ -59,6 +69,9 @@ export interface GroupRelationship {
   supergroupIdx: number;
   subgroupIdx: number;
 }
+
+const SELECT_GROUP = 'SELECT g.*, ARRAY(SELECT owner_group_idx FROM group_owners '
+  + 'WHERE group_idx = g.idx ORDER BY owner_group_idx) AS owner_group_idxs FROM groups g ';
 
 export default class Groups {
   constructor() {
@@ -100,7 +113,7 @@ export default class Groups {
   }
 
   public async getByIdx(tr: Transaction, idx: number): Promise<Group> {
-    const query = 'SELECT * FROM groups WHERE idx = $1';
+    const query = SELECT_GROUP + 'WHERE g.idx = $1';
     const result = await tr.query<GroupRow>(query, [idx]);
     if (result.rows.length === 0) {
       throw new NoSuchEntryError();
@@ -109,19 +122,29 @@ export default class Groups {
   }
 
   public async getByIdentifier(tr: Transaction, identifier: string): Promise<Group | null> {
-    const query = 'SELECT * FROM groups WHERE identifier = $1';
+    const query = SELECT_GROUP + 'WHERE g.identifier = $1';
     const result = await tr.query<GroupRow>(query, [identifier]);
     if (result.rows.length === 0) { return null; }
     return this.rowToGroup(result.rows[0]);
   }
 
-  public async setOwnerGroup(
+  public async addOwnerGroup(
     tr: Transaction,
     groupIdx: number,
-    ownerGroupIdx: number | null,
+    ownerGroupIdx: number,
   ): Promise<void> {
-    const query = 'UPDATE groups SET owner_group_idx = $1 WHERE idx = $2 RETURNING idx';
-    const result = await tr.query(query, [ownerGroupIdx, groupIdx]);
+    const query = 'INSERT INTO group_owners(group_idx, owner_group_idx) VALUES ($1, $2)';
+    await tr.query(query, [groupIdx, ownerGroupIdx]);
+  }
+
+  public async removeOwnerGroup(
+    tr: Transaction,
+    groupIdx: number,
+    ownerGroupIdx: number,
+  ): Promise<void> {
+    const query = 'DELETE FROM group_owners WHERE group_idx = $1 AND owner_group_idx = $2 '
+      + 'RETURNING group_idx';
+    const result = await tr.query(query, [groupIdx, ownerGroupIdx]);
     if (result.rows.length === 0) {
       throw new NoSuchEntryError();
     }
@@ -143,13 +166,38 @@ export default class Groups {
       (umem.user_idx IS NOT NULL) AS is_member,
       (dir.user_idx IS NOT NULL) AS is_direct_member,
       (pend_umem.user_idx IS NOT NULL) AS is_pending,
-      (EXISTS (SELECT 1 FROM umem WHERE umem.group_idx = g.owner_group_idx)) AS is_owner
+      (
+        EXISTS (
+          SELECT 1
+          FROM group_owners o
+          JOIN umem ON umem.group_idx = o.owner_group_idx
+          WHERE o.group_idx = g.idx
+        )
+      ) AS is_owner,
+      (
+        SELECT COALESCE(
+          json_agg(
+            json_build_object(
+              'identifier', s.identifier,
+              'name', json_build_object('ko', s.name_ko, 'en', s.name_en),
+              'url', s.url,
+              'color', s.color,
+              'underMaintenance', s.under_maintenance
+            )
+            ORDER BY s.display_order
+          ),
+          '[]'
+        )
+        FROM group_services gs
+        JOIN services s ON s.idx = gs.service_idx
+        WHERE gs.group_idx = g.idx
+      ) AS services
     FROM umem
     RIGHT JOIN group_reachable_cache gr ON umem.group_idx = gr.supergroup_idx
     RIGHT JOIN groups g ON g.idx = gr.subgroup_idx
     LEFT JOIN umem dir ON dir.group_idx = g.idx
     LEFT JOIN pend_umem ON pend_umem.group_idx = g.idx
-    WHERE g.owner_group_idx IS NOT NULL
+    WHERE EXISTS (SELECT 1 FROM group_owners o WHERE o.group_idx = g.idx)
     ORDER BY g.display_order NULLS LAST, g.idx, umem.user_idx
     `;
     const result = await tr.query<GroupUserInfoRow>(query, [userIdx]);
@@ -157,8 +205,8 @@ export default class Groups {
   }
 
   public async checkOwner(tr: Transaction, groupIdx: number, userIdx: number): Promise<boolean> {
-    const query = 'SELECT EXISTS (SELECT 1 FROM user_memberships mem INNER JOIN groups g '
-      + 'ON g.owner_group_idx = mem.group_idx WHERE mem.user_idx = $1 AND g.idx = $2)';
+    const query = 'SELECT EXISTS (SELECT 1 FROM user_memberships mem INNER JOIN group_owners o '
+      + 'ON o.owner_group_idx = mem.group_idx WHERE mem.user_idx = $1 AND o.group_idx = $2)';
     const result = await tr.query<{ exists: boolean }>(query, [userIdx, groupIdx]);
     return result.rows[0].exists;
   }
@@ -264,7 +312,7 @@ export default class Groups {
   private rowToGroup(row: GroupRow): Group {
     return {
       idx: row.idx,
-      ownerGroupIdx: row.owner_group_idx,
+      ownerGroupIdxs: row.owner_group_idxs,
       name: {
         ko: row.name_ko,
         en: row.name_en,
@@ -294,6 +342,7 @@ export default class Groups {
       isMember: row.is_member,
       isDirectMember: row.is_direct_member,
       isOwner: row.is_owner,
+      services: row.services,
     };
   }
 

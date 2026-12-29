@@ -8,14 +8,22 @@ drop table if exists find_username_tokens cascade;
 drop table if exists student_numbers cascade;
 drop table if exists reserved_usernames cascade;
 drop table if exists groups cascade;
+drop table if exists group_owners cascade;
 drop table if exists group_relations cascade;
 drop table if exists group_reachable_cache cascade;
+drop table if exists services cascade;
+drop table if exists group_services cascade;
 drop table if exists user_memberships cascade;
 drop table if exists permissions cascade;
 drop table if exists permission_requirements cascade;
 drop table if exists pending_user_memberships cascade;
 drop table if exists hosts cascade;
 drop table if exists host_groups cascade;
+drop table if exists announcements cascade;
+drop table if exists oauth_clients cascade;
+drop table if exists oauth_client_redirect_uris cascade;
+drop function if exists membership_supersedes_pending;
+drop function if exists pending_requires_no_membership;
 drop type if exists language cascade;
 
 -- Allowed shells to use
@@ -123,13 +131,20 @@ create table reserved_usernames (
 
 create table groups (
   idx serial primary key,
-  owner_group_idx integer references groups(idx) on delete set null,
   name_ko text not null check (name_ko <> ''),
   name_en text not null check (name_en <> ''),
   description_ko text not null check (description_ko <> ''),
   description_en text not null check (description_en <> ''),
   identifier text not null unique check (identifier <> ''),
   display_order integer
+);
+
+-- Direct members of an owner group manage the group. A group without owners is not listed and
+-- takes no join requests.
+create table group_owners (
+  group_idx integer not null references groups(idx) on delete cascade,
+  owner_group_idx integer not null references groups(idx) on delete cascade,
+  primary key (group_idx, owner_group_idx)
 );
 
 -- OR relationship for groups.
@@ -145,6 +160,24 @@ create table group_reachable_cache (
   supergroup_idx integer not null references groups(idx) on delete cascade,
   subgroup_idx integer not null references groups(idx) on delete cascade,
   unique (supergroup_idx, subgroup_idx)
+);
+
+-- Services that group membership opens, shown by the frontend as tags.
+create table services (
+  idx serial primary key,
+  identifier text not null unique check (identifier <> ''),
+  name_ko text not null check (name_ko <> ''),
+  name_en text not null check (name_en <> ''),
+  url text,
+  color text not null check (color in ('green', 'sky', 'red', 'amber', 'violet')),
+  under_maintenance boolean not null default false,
+  display_order integer not null unique
+);
+
+create table group_services (
+  group_idx integer not null references groups(idx) on delete cascade,
+  service_idx integer not null references services(idx) on delete cascade,
+  primary key (group_idx, service_idx)
 );
 
 -- Notices and service promotions shown by the frontend. An announcement may
@@ -189,6 +222,39 @@ create table pending_user_memberships (
   group_idx integer not null references groups(idx) on delete cascade,
   unique (user_idx, group_idx)
 );
+
+-- A user is a member of a group or waiting to join it, never both. Both writes take the same
+-- lock, so neither can miss the other's uncommitted row.
+create function membership_supersedes_pending() returns trigger language plpgsql as $$
+begin
+  perform pg_advisory_xact_lock(new.user_idx, new.group_idx);
+  delete from pending_user_memberships
+  where user_idx = new.user_idx and group_idx = new.group_idx;
+  return new;
+end;
+$$;
+
+create trigger membership_supersedes_pending
+before insert or update of user_idx, group_idx on user_memberships
+for each row execute function membership_supersedes_pending();
+
+create function pending_requires_no_membership() returns trigger language plpgsql as $$
+begin
+  perform pg_advisory_xact_lock(new.user_idx, new.group_idx);
+  if exists (
+    select 1 from user_memberships
+    where user_idx = new.user_idx and group_idx = new.group_idx
+  ) then
+    raise exception 'user % is already a member of group %', new.user_idx, new.group_idx
+      using errcode = 'unique_violation';
+  end if;
+  return new;
+end;
+$$;
+
+create trigger pending_requires_no_membership
+before insert or update of user_idx, group_idx on pending_user_memberships
+for each row execute function pending_requires_no_membership();
 
 create table host_groups (
   idx serial primary key,

@@ -143,21 +143,20 @@ export function verifyEnrollmentCertificate(
       return;
     }
 
-    const joined: Array<string> = [];
-    const alreadyMember: Array<string> = [];
+    let joined: Array<string> = [];
+    let alreadyMember: Array<string> = [];
     try {
       await model.pgDo(async tr => {
+        // pgDo may run this more than once
+        joined = [];
+        alreadyMember = [];
         for (const identifier of identifiers) {
           const group = await model.groups.getByIdentifier(tr, identifier);
           if (!group) {
             throw new GroupNotFoundError(identifier);
           }
-          if (await model.users.hasUserMembership(tr, userIdx, group.idx)) {
-            alreadyMember.push(identifier);
-            continue;
-          }
-          await model.users.addUserMembership(tr, userIdx, group.idx);
-          joined.push(identifier);
+          const isNew = await model.users.joinGroup(tr, userIdx, group.idx);
+          (isNew ? joined : alreadyMember).push(identifier);
         }
       });
     } catch (e) {

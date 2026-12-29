@@ -13,12 +13,14 @@ import { checkVerificationEmailToken, sendVerificationEmail } from './handlers/e
 import { verifyEnrollmentCertificate } from './handlers/enrollmentCertificate.js';
 import {
   acceptGroup,
+  addToGroup,
   applyGroup,
   leaveGroup,
   listGroups,
   listMembers,
   listPending,
   rejectGroup,
+  removeFromGroup,
 } from './handlers/groups.js';
 import { checkLogin, login, loginPAM, logout } from './handlers/login.js';
 import { getGroup, getPasswd } from './handlers/nss.js';
@@ -92,7 +94,9 @@ export function createRouter(
    * PAM Login API route.
    * @param username username.
    * @param password password.
-   * 200 if success, 401 if not.
+   * @param authorization optional; 'host' when the host itself decides who may sign in on it.
+   *   The permission of its host group is then not applied and the account's groups are answered.
+   * 200 if success, with { groups } for authorization 'host'; 401 if not.
    */
   router.post('/api/login/pam', loginPAM(model));
   /**
@@ -216,6 +220,7 @@ export function createRouter(
 
   /**
    * Get get the group list, along with is_member, is_pending, is_owner
+   * and the services each group opens, in display order
    * 200 on success
    * 401 if not logged in
    */
@@ -224,14 +229,14 @@ export function createRouter(
   /**
    * Get get the group's member list, if requested by an owner.
    * 200 on success
-   * 401 if not owner
+   * 401 if not logged in, 403 if not owner
    */
   router.get('/api/group/:gid/members', listMembers(model));
 
   /**
    * Get get the group's pending member list, if requested by an owner.
    * 200 on success
-   * 401 if not owner
+   * 401 if not logged in, 403 if not owner
    */
   router.get('/api/group/:gid/pending', listPending(model));
 
@@ -244,25 +249,45 @@ export function createRouter(
   router.post('/api/group/:gid/apply', applyGroup(model));
 
   /**
-   * Accent a join request.
+   * Accept join requests.
+   * @param body array of user idx.
    * 200 on success
-   * 400 if any approval fails
-   * 401 if not owner
+   * 400 if any of the users has no request; nothing is accepted then
+   * 401 if not logged in, 403 if not owner
    */
   router.post('/api/group/:gid/accept', acceptGroup(model));
 
   /**
-   * Reject a join request, or remove a user.
+   * Reject join requests.
+   * @param body array of user idx.
    * 200 on success
-   * 400 if any rejection fails
-   * 401 if not owner
+   * 400 if any of the users has no request; nothing is rejected then
+   * 401 if not logged in, 403 if not owner
    */
   router.post('/api/group/:gid/reject', rejectGroup(model));
 
   /**
-   * Leave a group.
+   * Remove members.
+   * @param body array of user idx.
    * 200 on success
-   * 400 if not in group
+   * 400 if any of the users is not a member; nobody is removed then
+   * 401 if not logged in, 403 if not owner
+   */
+  router.post('/api/group/:gid/remove', removeFromGroup(model));
+
+  /**
+   * Add members without a join request; a waiting request of theirs ends.
+   * @param body array of usernames.
+   * 200 on success
+   * 400 if any username is unknown or belongs to a member; nobody is added then
+   * 401 if not logged in, 403 if not owner
+   */
+  router.post('/api/group/:gid/add', addToGroup(model));
+
+  /**
+   * Leave a group, or withdraw a join request.
+   * 200 on success
+   * 400 if neither a member nor waiting to join
    * 401 if not logged in
    */
   router.post('/api/group/:gid/leave', leaveGroup(model));

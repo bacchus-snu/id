@@ -15,6 +15,11 @@ const loginBodySchema = z.object({
   password: z.string(),
 });
 
+// A host that decides for itself who may sign in on it asks who the account is instead.
+const pamLoginBodySchema = loginBodySchema.extend({
+  authorization: z.literal('host').optional(),
+});
+
 export type PasswordLoginResult =
   | { userIdx: number }
   | { status: number; body?: Record<string, string> };
@@ -73,13 +78,15 @@ export function login(model: Model): RouterMiddleware {
 
 export function loginPAM(model: Model): RouterMiddleware {
   return async ctx => {
-    const bodyResult = loginBodySchema.safeParse(ctx.request.body);
+    const bodyResult = pamLoginBodySchema.safeParse(ctx.request.body);
     if (!bodyResult.success) {
       ctx.status = 400;
       return;
     }
 
     const { username, password } = bodyResult.data;
+    const hostDecides = bodyResult.data.authorization === 'host';
+    let groups: Array<string> = [];
     try {
       await model.pgDo(async tr => {
         try {
@@ -95,7 +102,11 @@ export function loginPAM(model: Model): RouterMiddleware {
           }
 
           const userIdx = await model.users.authenticate(tr, username, password);
-          await model.hosts.authorizeUserByHost(tr, userIdx, host);
+          if (hostDecides) {
+            groups = await model.users.getReachableGroupIdentifiers(tr, userIdx);
+          } else {
+            await model.hosts.authorizeUserByHost(tr, userIdx, host);
+          }
         } catch (e) {
           if (e instanceof ControllableError) {
             ctx.status = 401;
@@ -113,6 +124,9 @@ export function loginPAM(model: Model): RouterMiddleware {
     }
 
     ctx.status = 200;
+    if (hostDecides) {
+      ctx.body = { groups };
+    }
     return;
   };
 }

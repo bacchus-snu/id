@@ -5,12 +5,13 @@ import moment from 'moment';
 import { v4 as uuid } from 'uuid';
 import {
   AuthenticationError,
+  MembershipConflictError,
   NoSuchEntryError,
   NotActivatedError,
 } from '../../src/model/errors.js';
 
 import { model } from '../_setup.js';
-import { createGroup, createUser } from '../_test_utils.js';
+import { createGroup, createUser, untilBlocking } from '../_test_utils.js';
 
 test('create and delete user', async t => {
   await model.pgDo(async tr => {
@@ -214,27 +215,137 @@ test('reject pending applications', async t => {
   await model.pgDo(async tr => {
     const groupIdx = await createGroup(tr, model);
 
-    const userIdx1 = await createUser(tr, model);
-    const userIdx2 = await createUser(tr, model);
-    const userIdx3 = await createUser(tr, model);
-    await model.users.addStudentNumber(tr, userIdx1, uuid());
-    await model.users.addStudentNumber(tr, userIdx2, uuid());
-    await model.users.addStudentNumber(tr, userIdx3, uuid());
+    const memberIdx = await createUser(tr, model);
+    const requesterIdx1 = await createUser(tr, model);
+    const requesterIdx2 = await createUser(tr, model);
 
-    await model.users.addUserMembership(tr, userIdx1, groupIdx);
-    await model.users.addUserMembership(tr, userIdx2, groupIdx);
-    await model.users.addPendingUserMembership(tr, userIdx3, groupIdx);
+    await model.users.addUserMembership(tr, memberIdx, groupIdx);
+    await model.users.addPendingUserMembership(tr, requesterIdx1, groupIdx);
+    await model.users.addPendingUserMembership(tr, requesterIdx2, groupIdx);
 
-    const result = await model.users.rejectUserMemberships(tr, groupIdx, [userIdx2, userIdx3]);
-    t.is(result, 2);
+    const result = await model.users.rejectUserMemberships(tr, groupIdx, [
+      memberIdx,
+      requesterIdx1,
+    ]);
+    t.is(result, 1);
 
     const pendingMemberships = await model.users.getAllPendingMembershipUsers(tr, groupIdx);
-    t.is(pendingMemberships.length, 0);
+    t.deepEqual(pendingMemberships.map(u => u.idx), [requesterIdx2]);
 
     const userMemberships = await model.users.getAllMembershipUsers(tr, groupIdx);
-    t.is(userMemberships.length, 1);
-    t.deepEqual(userMemberships[0].idx, userIdx1);
+    t.deepEqual(userMemberships.map(u => u.idx), [memberIdx]);
   }, ['users', 'group_reachable_cache']);
+});
+
+test('remove members', async t => {
+  await model.pgDo(async tr => {
+    const groupIdx = await createGroup(tr, model);
+
+    const memberIdx1 = await createUser(tr, model);
+    const memberIdx2 = await createUser(tr, model);
+    const requesterIdx = await createUser(tr, model);
+
+    await model.users.addUserMembership(tr, memberIdx1, groupIdx);
+    await model.users.addUserMembership(tr, memberIdx2, groupIdx);
+    await model.users.addPendingUserMembership(tr, requesterIdx, groupIdx);
+
+    const result = await model.users.removeUserMemberships(tr, groupIdx, [
+      memberIdx1,
+      requesterIdx,
+    ]);
+    t.is(result, 1);
+
+    const pendingMemberships = await model.users.getAllPendingMembershipUsers(tr, groupIdx);
+    t.deepEqual(pendingMemberships.map(u => u.idx), [requesterIdx]);
+
+    const userMemberships = await model.users.getAllMembershipUsers(tr, groupIdx);
+    t.deepEqual(userMemberships.map(u => u.idx), [memberIdx2]);
+  }, ['users', 'group_reachable_cache']);
+});
+
+async function createPair(): Promise<{ userIdx: number; groupIdx: number }> {
+  return await model.pgDo(async tr => ({
+    userIdx: await createUser(tr, model),
+    groupIdx: await createGroup(tr, model),
+  }), ['users', 'group_reachable_cache']);
+}
+
+async function membershipState(userIdx: number, groupIdx: number) {
+  return await model.pgDo(async tr => ({
+    member: await model.users.hasUserMembership(tr, userIdx, groupIdx),
+    pending: await model.users.hasPendingUserMembership(tr, userIdx, groupIdx),
+  }));
+}
+
+test('a membership replaces the join request of the same user and group', async t => {
+  const { userIdx, groupIdx } = await createPair();
+  const other = await createPair();
+  await model.pgDo(async tr => {
+    await model.users.addPendingUserMembership(tr, userIdx, groupIdx);
+    await model.users.addPendingUserMembership(tr, userIdx, other.groupIdx);
+    await model.users.addPendingUserMembership(tr, other.userIdx, groupIdx);
+    await model.users.addUserMembership(tr, userIdx, groupIdx);
+  });
+
+  t.deepEqual(await membershipState(userIdx, groupIdx), { member: true, pending: false });
+  t.deepEqual(await membershipState(userIdx, other.groupIdx), { member: false, pending: true });
+  t.deepEqual(await membershipState(other.userIdx, groupIdx), { member: false, pending: true });
+});
+
+test('a member cannot request to join', async t => {
+  const { userIdx, groupIdx } = await createPair();
+  await model.pgDo(tr => model.users.addUserMembership(tr, userIdx, groupIdx));
+
+  await t.throwsAsync(
+    model.pgDo(tr => model.users.addPendingUserMembership(tr, userIdx, groupIdx)),
+    { instanceOf: MembershipConflictError },
+  );
+  t.deepEqual(await membershipState(userIdx, groupIdx), { member: true, pending: false });
+});
+
+test.serial('a membership written while a request is uncommitted replaces it', async t => {
+  const { userIdx, groupIdx } = await createPair();
+  let membership: Promise<unknown> = Promise.resolve();
+  await model.pgDo(async tr => {
+    await model.users.addPendingUserMembership(tr, userIdx, groupIdx);
+    membership = model.pgDo(other => model.users.addUserMembership(other, userIdx, groupIdx));
+    await untilBlocking(tr);
+  });
+  await membership;
+
+  t.deepEqual(await membershipState(userIdx, groupIdx), { member: true, pending: false });
+});
+
+test.serial('a request written while a membership is uncommitted is refused', async t => {
+  const { userIdx, groupIdx } = await createPair();
+  let request: Promise<unknown> = Promise.resolve();
+  await model.pgDo(async tr => {
+    await model.users.addUserMembership(tr, userIdx, groupIdx);
+    request = t.throwsAsync(
+      model.pgDo(other => model.users.addPendingUserMembership(other, userIdx, groupIdx)),
+      { instanceOf: MembershipConflictError },
+    );
+    await untilBlocking(tr);
+  });
+  await request;
+
+  t.deepEqual(await membershipState(userIdx, groupIdx), { member: true, pending: false });
+});
+
+test.serial('joining a group tells a new member from an existing one', async t => {
+  const { userIdx, groupIdx } = await createPair();
+  await model.pgDo(tr => model.users.addPendingUserMembership(tr, userIdx, groupIdx));
+
+  let second: Promise<boolean> = Promise.resolve(true);
+  await model.pgDo(async tr => {
+    t.true(await model.users.joinGroup(tr, userIdx, groupIdx));
+    second = model.pgDo(other => model.users.joinGroup(other, userIdx, groupIdx));
+    await untilBlocking(tr);
+  });
+  t.false(await second);
+  t.false(await model.pgDo(tr => model.users.joinGroup(tr, userIdx, groupIdx)));
+
+  t.deepEqual(await membershipState(userIdx, groupIdx), { member: true, pending: false });
 });
 
 test('change password', async t => {

@@ -243,6 +243,137 @@ test('test PAM login with credential and pubkey', async t => {
   });
 });
 
+test('PAM login where the host decides: the groups come back and no permission is applied', async t => {
+  const trans = { ko: uuid(), en: uuid() };
+  const username = uuid();
+  const password = uuid();
+  const deactivatedUsername = uuid();
+  const directIdentifier = uuid();
+  const inheritedIdentifier = uuid();
+  const otherIdentifier = uuid();
+
+  await model.pgDo(async tr => {
+    const userIdx = await model.users.create(tr, username, password, uuid(), '/bin/bash', 'en');
+    const deactivatedIdx = await model.users.create(
+      tr,
+      deactivatedUsername,
+      password,
+      uuid(),
+      '/bin/bash',
+      'en',
+    );
+    await model.users.deactivate(tr, deactivatedIdx);
+
+    const directIdx = await model.groups.create(tr, trans, trans, directIdentifier);
+    const inheritedIdx = await model.groups.create(tr, trans, trans, inheritedIdentifier);
+    const otherIdx = await model.groups.create(tr, trans, trans, otherIdentifier);
+    await model.groups.addGroupRelation(tr, directIdx, inheritedIdx);
+    await model.users.addUserMembership(tr, userIdx, directIdx);
+
+    const hostIdx = await model.hosts.addHost(tr, 'login-test-2', '10.0.1.2');
+    const hostGroupIdx = await model.hosts.addHostGroup(tr, 'test group 2');
+    await model.hosts.addHostToGroup(tr, hostIdx, hostGroupIdx);
+    const permissionIdx = await model.permissions.create(tr, trans, trans);
+    await model.permissions.addPermissionRequirement(tr, otherIdx, permissionIdx);
+    await model.hosts.setHostGroupPermission(tr, hostGroupIdx, permissionIdx);
+    tr.ensureHasAccessExclusiveLock('hosts');
+  }, ['users', 'group_reachable_cache', 'hosts']);
+
+  const agent = createAgentForwardedFor(app, '10.0.1.2');
+  let response;
+
+  response = await agent.post('/api/login/pam').send({ username, password });
+  t.is(response.status, 401);
+
+  response = await agent.post('/api/login/pam').send({ username, password, authorization: 'host' });
+  t.is(response.status, 200);
+  t.deepEqual(
+    [...response.body.groups as Array<string>].sort(),
+    [directIdentifier, inheritedIdentifier].sort(),
+  );
+
+  response = await agent.post('/api/login/pam')
+    .send({ username, password: 'doge!', authorization: 'host' });
+  t.is(response.status, 401);
+  t.is(response.body.groups, undefined);
+
+  response = await agent.post('/api/login/pam')
+    .send({ username: deactivatedUsername, password, authorization: 'host' });
+  t.is(response.status, 401);
+  t.is(response.body.groups, undefined);
+
+  response = await createAgentForwardedFor(app, '10.0.1.250').post('/api/login/pam')
+    .send({ username, password, authorization: 'host' });
+  t.is(response.status, 401);
+  t.is(response.body.groups, undefined);
+
+  response = await agent.post('/api/login/pam')
+    .send({ username, password, authorization: 'anyone' });
+  t.is(response.status, 400);
+
+  await model.pgDo(async tr => {
+    await tr.query('DELETE FROM hosts WHERE name = $1', ['login-test-2']);
+    await tr.query('DELETE FROM host_groups WHERE name = $1', ['test group 2']);
+  });
+});
+
+test('PAM login where the host decides: the request is part of what the host signs', async t => {
+  const trans = { ko: uuid(), en: uuid() };
+  const username = uuid();
+  const password = uuid();
+  const identifier = uuid();
+  const keypair = tweetnacl.sign.keyPair();
+  const publicKey = Buffer.from(keypair.publicKey);
+  const secretKey = Buffer.from(keypair.secretKey);
+
+  await model.pgDo(async tr => {
+    const userIdx = await model.users.create(tr, username, password, uuid(), '/bin/bash', 'en');
+    const groupIdx = await model.groups.create(tr, trans, trans, identifier);
+    const otherIdx = await model.groups.create(tr, trans, trans, uuid());
+    await model.users.addUserMembership(tr, userIdx, groupIdx);
+
+    const hostIdx = await model.hosts.addHost(tr, 'login-test-3', '10.0.1.3', publicKey);
+    const hostGroupIdx = await model.hosts.addHostGroup(tr, 'test group 3');
+    await model.hosts.addHostToGroup(tr, hostIdx, hostGroupIdx);
+    const permissionIdx = await model.permissions.create(tr, trans, trans);
+    await model.permissions.addPermissionRequirement(tr, otherIdx, permissionIdx);
+    await model.hosts.setHostGroupPermission(tr, hostGroupIdx, permissionIdx);
+    tr.ensureHasAccessExclusiveLock('hosts');
+  }, ['users', 'group_reachable_cache', 'hosts']);
+
+  const agent = createAgentForwardedFor(app, '10.0.1.3');
+  const post = (signed: string, sent: string) => {
+    let timestamp = Date.now().toString();
+    timestamp = timestamp.substring(0, timestamp.length - 3);
+    const signature = tweetnacl.sign.detached(Buffer.from(timestamp + signed), secretKey);
+    return agent.post('/api/login/pam')
+      .set('Content-Type', 'application/json')
+      .set('X-Bacchus-Id-Pubkey', publicKey.toString('base64'))
+      .set('X-Bacchus-Id-Timestamp', timestamp)
+      .set('X-Bacchus-Id-Signature', Buffer.from(signature).toString('base64'))
+      .send(sent);
+  };
+  const plain = JSON.stringify({ username, password });
+  const hostDecides = JSON.stringify({ username, password, authorization: 'host' });
+  let response;
+
+  response = await post(plain, plain);
+  t.is(response.status, 401);
+
+  response = await post(hostDecides, hostDecides);
+  t.is(response.status, 200);
+  t.deepEqual(response.body.groups, [identifier]);
+
+  response = await post(plain, hostDecides);
+  t.is(response.status, 401);
+  t.is(response.body.groups, undefined);
+
+  await model.pgDo(async tr => {
+    await tr.query('DELETE FROM hosts WHERE name = $1', ['login-test-3']);
+    await tr.query('DELETE FROM host_groups WHERE name = $1', ['test group 3']);
+  });
+});
+
 test('test checkLogin', async t => {
   let username = '';
   let password = '';

@@ -78,15 +78,7 @@ export default function createOIDCConfig(model: Model, oidcConfig: Config['oidc'
           ?? emailResult[emailResult.length - 1];
         const email = `${emailLocal}@${emailDomain}`;
 
-        // get groups
-        const groupSet = await model.users.getUserReachableGroups(tr, Number(id));
-        const groupResult = await tr.query<{ identifier: string }>(
-          'SELECT identifier FROM groups WHERE idx = ANY($1)',
-          [[
-            ...groupSet,
-          ]],
-        );
-        const groups = groupResult.rows.map(r => r.identifier);
+        const groups = await model.users.getReachableGroupIdentifiers(tr, Number(id));
 
         return { username, groups, name, student_id, email };
       });

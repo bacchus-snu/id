@@ -40,17 +40,83 @@ test('create and delete group', async t => {
   }, ['group_reachable_cache']);
 });
 
-test('set owner group', async t => {
+test('add and remove owner groups', async t => {
   await model.pgDo(async tr => {
     const groupIdx = await createGroup(tr, model);
-    const ownerGroupIdx = await createGroup(tr, model);
+    const ownerGroupIdx1 = await createGroup(tr, model);
+    const ownerGroupIdx2 = await createGroup(tr, model);
+    const ownersOf = async (idx: number) => (await model.groups.getByIdx(tr, idx)).ownerGroupIdxs;
 
-    await model.groups.setOwnerGroup(tr, groupIdx, ownerGroupIdx);
-    t.is((await model.groups.getByIdx(tr, groupIdx)).ownerGroupIdx, ownerGroupIdx);
+    t.deepEqual(await ownersOf(groupIdx), []);
 
-    await model.groups.setOwnerGroup(tr, groupIdx, null);
-    t.is((await model.groups.getByIdx(tr, groupIdx)).ownerGroupIdx, null);
+    await model.groups.addOwnerGroup(tr, groupIdx, ownerGroupIdx1);
+    await model.groups.addOwnerGroup(tr, groupIdx, ownerGroupIdx2);
+    t.deepEqual(await ownersOf(groupIdx), [ownerGroupIdx1, ownerGroupIdx2]);
+
+    await model.groups.removeOwnerGroup(tr, groupIdx, ownerGroupIdx1);
+    t.deepEqual(await ownersOf(groupIdx), [ownerGroupIdx2]);
+    await t.throwsAsync(
+      model.groups.removeOwnerGroup(tr, groupIdx, ownerGroupIdx1),
+      { instanceOf: NoSuchEntryError },
+    );
+
+    await model.groups.delete(tr, ownerGroupIdx2);
+    t.deepEqual(await ownersOf(groupIdx), []);
   }, ['group_reachable_cache']);
+});
+
+test('direct members of any owner group own the group', async t => {
+  await model.pgDo(async tr => {
+    const groupIdx = await createGroup(tr, model);
+    const ownerGroupIdx1 = await createGroup(tr, model);
+    const ownerGroupIdx2 = await createGroup(tr, model);
+    const supergroupIdx = await createGroup(tr, model);
+    await model.groups.addOwnerGroup(tr, groupIdx, ownerGroupIdx1);
+    await model.groups.addOwnerGroup(tr, groupIdx, ownerGroupIdx2);
+    await createGroupRelation(tr, model, supergroupIdx, ownerGroupIdx1);
+
+    const userWithMembership = async (memberOf: Array<number>) => {
+      const userIdx = await createUser(tr, model);
+      for (const idx of memberOf) {
+        await model.users.addUserMembership(tr, userIdx, idx);
+      }
+      return userIdx;
+    };
+    const cases: Array<[number, boolean]> = [
+      [await userWithMembership([ownerGroupIdx1]), true],
+      [await userWithMembership([ownerGroupIdx2]), true],
+      [await userWithMembership([ownerGroupIdx1, ownerGroupIdx2]), true],
+      [await userWithMembership([groupIdx]), false],
+      [await userWithMembership([supergroupIdx]), false],
+      [await userWithMembership([]), false],
+    ];
+    for (const [userIdx, isOwner] of cases) {
+      const listed = (await model.groups.getUserGroupList(tr, userIdx))
+        .filter(g => g.idx === groupIdx);
+      t.deepEqual(listed.map(g => g.isOwner), [isOwner]);
+      t.is(await model.groups.checkOwner(tr, groupIdx, userIdx), isOwner);
+    }
+  }, ['users', 'group_reachable_cache']);
+});
+
+test('a group is listed as long as it has an owner group', async t => {
+  await model.pgDo(async tr => {
+    const groupIdx = await createGroup(tr, model);
+    const ownerGroupIdx1 = await createGroup(tr, model);
+    const ownerGroupIdx2 = await createGroup(tr, model);
+    const userIdx = await createUser(tr, model);
+    const isListed = async () =>
+      (await model.groups.getUserGroupList(tr, userIdx)).some(g => g.idx === groupIdx);
+
+    t.false(await isListed());
+    await model.groups.addOwnerGroup(tr, groupIdx, ownerGroupIdx1);
+    await model.groups.addOwnerGroup(tr, groupIdx, ownerGroupIdx2);
+    t.true(await isListed());
+    await model.groups.removeOwnerGroup(tr, groupIdx, ownerGroupIdx1);
+    t.true(await isListed());
+    await model.groups.removeOwnerGroup(tr, groupIdx, ownerGroupIdx2);
+    t.false(await isListed());
+  }, ['users', 'group_reachable_cache']);
 });
 
 test('get group list about user', async t => {
@@ -58,8 +124,8 @@ test('get group list about user', async t => {
     const groupIdx = await createGroup(tr, model);
     const ownerGroupIdx = await createGroup(tr, model);
     const noOwnerGroupIdx = await createGroup(tr, model);
-    await model.groups.setOwnerGroup(tr, groupIdx, ownerGroupIdx);
-    await model.groups.setOwnerGroup(tr, ownerGroupIdx, ownerGroupIdx);
+    await model.groups.addOwnerGroup(tr, groupIdx, ownerGroupIdx);
+    await model.groups.addOwnerGroup(tr, ownerGroupIdx, ownerGroupIdx);
     await createGroupRelation(tr, model, ownerGroupIdx, groupIdx);
 
     const userIdx = await createUser(tr, model);

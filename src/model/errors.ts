@@ -76,3 +76,9 @@ export class InvalidAttachRequestError extends ControllableError {
     super('Invalid attach request');
   }
 }
+
+export class MembershipConflictError extends ControllableError {
+  constructor() {
+    super('Already a member or waiting to join');
+  }
+}
